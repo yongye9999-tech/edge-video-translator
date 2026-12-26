@@ -1,9 +1,11 @@
-// 字幕轨获取：五级回退 + 逐级诊断。
-// 1) 页面播放器对象 / ytInitialPlayerResponse / ytplayer 配置
-// 2) innertube 官方 player 接口（自动字幕最可靠来源）
-// 3) timedtext 列表接口（人工字幕语言枚举）
+// 字幕轨获取：优先复用播放器自己发出的带 PoToken 请求（唯一在真实站点验证可行的方式），
+// 其次才走签名地址 / innertube / timedtext 列表。
 (function () {
   var VT = window.VT;
+
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
 
   function pickTrack(tracks) {
     if (!tracks || !tracks.length) return null;
@@ -14,7 +16,6 @@
     return english[0] || pool[0];
   }
 
-  // 拼接只属于当前视频的字幕地址，避免 SPA 切换后拿到上一个视频的字幕
   function trackUrlFor(track, videoId) {
     var url = track.baseUrl || '';
     if (!videoId) return url;
@@ -24,7 +25,44 @@
     return rebuilt;
   }
 
+  // 排序：优先原始轨（无 tlang）、优先带 fmt=json3
+  function sortPlayerUrls(urls) {
+    return urls.slice().sort(function (a, b) {
+      var at = a.indexOf('tlang=') !== -1 ? 1 : 0;
+      var bt = b.indexOf('tlang=') !== -1 ? 1 : 0;
+      if (at !== bt) return at - bt;
+      var af = a.indexOf('fmt=json3') !== -1 ? 0 : 1;
+      var bf = b.indexOf('fmt=json3') !== -1 ? 0 : 1;
+      return af - bf;
+    });
+  }
+
   VT.captions = {
+    // 复用播放器的字幕请求：抓取 → 解析
+    loadFromPlayer: async function () {
+      for (var round = 0; round < 3; round++) {
+        var info = await VT.util.send({ type: 'vt:caption:player-urls', trigger: round === 0 });
+        var urls = sortPlayerUrls((info && info.urls) || []);
+        if (urls.length) {
+          for (var i = 0; i < urls.length; i++) {
+            var res = await VT.util.send({ type: 'vt:caption:fetch', url: urls[i] });
+            var text = res && res.text ? String(res.text) : '';
+            if (!text || text.trim().charAt(0) !== '{') continue;
+            var parsed = await VT.util.send({ type: 'vt:caption:parse-raw', text: text });
+            if (parsed && parsed.segments && parsed.segments.length) {
+              return parsed.segments;
+            }
+          }
+        }
+        // pot 可能已失效：关掉再打开字幕，重新生成一个带 pot 的请求
+        if (round < 2) {
+          await VT.util.send({ type: 'vt:caption:player-urls', trigger: true });
+          await sleep(1500);
+        }
+      }
+      return [];
+    },
+
     detect: async function () {
       var urlId = new URLSearchParams(location.search).get('v');
       var tracks = [];
@@ -41,7 +79,6 @@
         });
       }
 
-      // 第 1 级：页面内数据
       try {
         var probe = await VT.util.send({ type: 'vt:probe', probe: 'playerResponse' });
         diag.sources = (probe && probe.sources) || [];
@@ -55,7 +92,6 @@
         diag.probeError = err.message;
       }
 
-      // 第 2 级：innertube 官方接口
       if (!tracks.length && urlId) {
         try {
           var it = await VT.util.send({ type: 'vt:innertube', videoId: urlId });
@@ -66,7 +102,6 @@
         }
       }
 
-      // 第 3 级：timedtext 列表
       if (!tracks.length && urlId) {
         try {
           var list = await VT.util.send({ type: 'vt:caption-list', videoId: urlId });
@@ -77,9 +112,8 @@
         }
       }
 
-      var videoId = urlId || (diag.sources[0] && diag.sources[0].videoId) || null;
       return {
-        videoId: videoId,
+        videoId: urlId,
         title: VT.player.title(),
         tracks: tracks,
         chosen: pickTrack(tracks),
@@ -88,11 +122,28 @@
     },
 
     load: async function (track, videoId) {
-      var url = trackUrlFor(track, videoId);
-      var data = await VT.util.send({ type: 'vt:caption', url: url });
-      var segments = (data && data.segments) || [];
-      if (!segments.length && videoId && track.languageCode) {
-        // 兜底：直接按语言请求（部分人工字幕无需签名即可取到）
+      // 第 1 优先：播放器实际使用的带 pot 地址（真实站点唯一可行路径）
+      try {
+        var viaPlayer = await VT.captions.loadFromPlayer();
+        if (viaPlayer.length) return viaPlayer;
+      } catch (err) {
+        // 继续走后备路径
+      }
+
+      // 第 2 优先：签名地址原样请求
+      if (track) {
+        var url = trackUrlFor(track, videoId);
+        try {
+          var data = await VT.util.send({ type: 'vt:caption', url: url });
+          var segments = (data && data.segments) || [];
+          if (segments.length) return segments;
+        } catch (err) {
+          // ignore
+        }
+      }
+
+      // 第 3 优先：按语言直接请求（部分人工字幕无需签名）
+      if (videoId && track && track.languageCode) {
         var fallback =
           'https://www.youtube.com/api/timedtext?v=' +
           encodeURIComponent(videoId) +
@@ -101,12 +152,12 @@
           '&fmt=json3';
         try {
           var alt = await VT.util.send({ type: 'vt:caption', url: fallback });
-          segments = (alt && alt.segments) || [];
-        } catch (_) {
+          if (alt && alt.segments && alt.segments.length) return alt.segments;
+        } catch (err) {
           // ignore
         }
       }
-      return segments;
+      return [];
     },
 
     loadByUrl: async function (url) {
