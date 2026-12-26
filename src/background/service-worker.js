@@ -1,4 +1,4 @@
-// 后台服务：页面探针、字幕抓取、LLM 代理、翻译任务调度、缓存、导出。
+// 后台服务：页面探针、字幕轨多级回退、LLM 代理、翻译任务调度、缓存、导出、语音兜底。
 
 import { loadSettings, saveSettings, publicSettings } from '../core/settings.js';
 import { chat, listModels, testConnection } from '../core/llm.js';
@@ -8,38 +8,112 @@ import { translateJob, translateOne } from '../core/translator.js';
 import * as cache from '../core/cache.js';
 import { toSrt, toVtt, toPlainText, toMarkdown } from '../core/srt.js';
 
+const INNERTUBE_KEYS = [
+  'AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30',
+  'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8'
+];
+
+function mapTrack(t) {
+  const name =
+    (t.name && (t.name.simpleText || (t.name.runs || []).map((x) => x.text).join(''))) ||
+    t.name ||
+    '';
+  return {
+    baseUrl: t.baseUrl || '',
+    name: name,
+    languageCode: t.languageCode || '',
+    kind: t.kind || 'manual',
+    isTranslatable: t.isTranslatable !== false
+  };
+}
+
 // ---- 页面探针（注入到 MAIN world 读取页面自有数据）----
+// 一次性扫描页面上所有可能存放字幕轨的位置，合并去重。
 const PROBES = {
   playerResponse: function () {
-    const r = window.ytInitialPlayerResponse;
-    const tracks =
-      (r &&
-        r.captions &&
-        r.captions.playerCaptionsTracklistRenderer &&
-        r.captions.playerCaptionsTracklistRenderer.captionTracks) ||
-      [];
-    return {
-      videoId: (r && r.videoDetails && r.videoDetails.videoId) || null,
-      title: (r && r.videoDetails && r.videoDetails.title) || null,
-      lengthSeconds: (r && r.videoDetails && r.videoDetails.lengthSeconds) || null,
-      captionTracks: tracks.map(function (t) {
-        const name =
-          (t.name && (t.name.simpleText || (t.name.runs || []).map(function (x) { return x.text; }).join(''))) ||
-          t.name ||
-          '';
-        return {
-          baseUrl: t.baseUrl,
-          name: name,
-          languageCode: t.languageCode || '',
-          kind: t.kind || 'manual',
-          isTranslatable: t.isTranslatable !== false
+    var out = { videoId: null, title: null, lengthSeconds: null, captionTracks: [], sources: [], errors: [] };
+
+    function collect(label, data) {
+      if (!data) {
+        out.errors.push(label + ' 不可用');
+        return;
+      }
+      var tracks =
+        (data.captions &&
+          data.captions.playerCaptionsTracklistRenderer &&
+          data.captions.playerCaptionsTracklistRenderer.captionTracks) ||
+        [];
+      var vid = (data.videoDetails && data.videoDetails.videoId) || null;
+      out.sources.push({ label: label, videoId: vid, trackCount: tracks.length });
+      if (!out.videoId && vid) out.videoId = vid;
+      if (!out.title && data.videoDetails && data.videoDetails.title) out.title = data.videoDetails.title;
+      if (!out.lengthSeconds && data.videoDetails && data.videoDetails.lengthSeconds) {
+        out.lengthSeconds = data.videoDetails.lengthSeconds;
+      }
+      for (var i = 0; i < tracks.length; i++) {
+        var mapped = {
+          baseUrl: tracks[i].baseUrl || '',
+          name:
+            (tracks[i].name &&
+              (tracks[i].name.simpleText ||
+                (tracks[i].name.runs || []).map(function (x) { return x.text; }).join(''))) ||
+            tracks[i].name ||
+            '',
+          languageCode: tracks[i].languageCode || '',
+          kind: tracks[i].kind || 'manual',
+          isTranslatable: tracks[i].isTranslatable !== false,
+          sourceVideoId: vid
         };
-      })
-    };
+        var dup = false;
+        for (var j = 0; j < out.captionTracks.length; j++) {
+          if (out.captionTracks[j].baseUrl === mapped.baseUrl && mapped.baseUrl) {
+            dup = true;
+            break;
+          }
+        }
+        if (!dup) out.captionTracks.push(mapped);
+      }
+    }
+
+    try {
+      collect('ytInitialPlayerResponse', window.ytInitialPlayerResponse);
+    } catch (e) {
+      out.errors.push('ytInitialPlayerResponse: ' + e.message);
+    }
+    try {
+      var mp = document.getElementById('movie_player');
+      if (mp && typeof mp.getPlayerResponse === 'function') {
+        collect('movie_player.getPlayerResponse', JSON.parse(mp.getPlayerResponse()));
+      }
+    } catch (e) {
+      out.errors.push('movie_player: ' + e.message);
+    }
+    try {
+      var yp = document.querySelector('ytd-player');
+      if (yp) {
+        if (typeof yp.getPlayerResponse === 'function') {
+          collect('ytd-player.getPlayerResponse', JSON.parse(yp.getPlayerResponse()));
+        } else if (yp.playerResponse) {
+          collect('ytd-player.playerResponse', JSON.parse(yp.playerResponse));
+        }
+      }
+    } catch (e) {
+      out.errors.push('ytd-player: ' + e.message);
+    }
+    try {
+      var cfg = (window.ytplayer && window.ytplayer.config) || {};
+      var args = cfg.args || {};
+      var raw = args.player_response || args.playerResponse || '';
+      if (raw) collect('ytplayer.config.args.player_response', JSON.parse(raw));
+    } catch (e) {
+      out.errors.push('ytplayer.config: ' + e.message);
+    }
+
+    return out;
   },
   ytplayer: function () {
-    const cfg = (window.ytplayer && window.ytplayer.config) || {};
-    const args = cfg.args || {};
+    var cfg = (window.ytplayer && window.ytplayer.config) || {};
+    var args = cfg.args || {};
     return {
       videoId: args.video_id || null,
       title: args.title || null,
@@ -50,51 +124,15 @@ const PROBES = {
           : null
     };
   },
-  playerConfig: function () {
-    var cfg = (window.ytplayer && window.ytplayer.config) || {};
-    var args = cfg.args || {};
-    var raw = args.player_response || args.playerResponse || '';
-    var data = null;
-    try {
-      data = JSON.parse(raw);
-    } catch (e) {
-      data = null;
-    }
-    var tracks =
-      (data &&
-        data.captions &&
-        data.captions.playerCaptionsTracklistRenderer &&
-        data.captions.playerCaptionsTracklistRenderer.captionTracks) ||
-      [];
-    return {
-      videoId:
-        (data && data.videoDetails && data.videoDetails.videoId) || args.video_id || null,
-      title: (data && data.videoDetails && data.videoDetails.title) || args.title || null,
-      lengthSeconds:
-        (data && data.videoDetails && data.videoDetails.lengthSeconds) || null,
-      captionTracks: tracks.map(function (t) {
-        var name =
-          (t.name && (t.name.simpleText || (t.name.runs || []).map(function (x) { return x.text; }).join(''))) ||
-          t.name ||
-          '';
-        return {
-          baseUrl: t.baseUrl,
-          name: name,
-          languageCode: t.languageCode || '',
-          kind: t.kind || 'manual',
-          isTranslatable: t.isTranslatable !== false
-        };
-      })
-    };
-  },
   page: function () {
     return { href: location.href, title: document.title };
   }
 };
 
-const jobs = new Map(); // videoId -> job
-const chains = new Map(); // videoId -> Promise（串行化同一视频的任务）
-const statuses = new Map(); // tabId -> status snapshot
+const jobs = new Map();
+const chains = new Map();
+const statuses = new Map();
+const asrState = new Map();
 
 function ok(data) {
   return { ok: true, data: data };
@@ -126,15 +164,128 @@ async function runProbe(tabId, probe) {
   return results && results[0] ? results[0].result : null;
 }
 
-// ---- 字幕抓取 ----
-async function loadCaptionTrack(url) {
-  const raw = await fetchCaptionBody(withJson3(url));
-  const parsed = parseCaptionPayload(raw);
-  const segments = normalizeSegments(parsed);
-  return { segments: segments, rawLength: raw.length };
+// ---- 字幕轨：innertube 官方接口（自动字幕最可靠的来源）----
+async function innertubeTracks(videoId) {
+  if (!videoId) return { tracks: [], client: null, errors: ['缺少 videoId'] };
+  const clients = [
+    { clientName: 'ANDROID', clientVersion: '19.09.37', androidSdkVersion: 30 },
+    { clientName: 'WEB', clientVersion: '2.20240726.00.00' }
+  ];
+  const errors = [];
+  for (const key of INNERTUBE_KEYS) {
+    for (const client of clients) {
+      try {
+        const body = {
+          context: {
+            client: {
+              clientName: client.clientName,
+              clientVersion: client.clientVersion,
+              hl: 'en',
+              gl: 'US'
+            },
+            user: { lockedSafetyMode: false }
+          },
+          videoId: videoId,
+          contentCheckOk: true,
+          racyCheckOk: true
+        };
+        const res = await fetch('https://www.youtube.com/youtubei/v1/player?key=' + key + '&prettyPrint=false', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+          errors.push(client.clientName + ' HTTP ' + res.status);
+          continue;
+        }
+        const data = await res.json();
+        const tracks =
+          (data &&
+            data.captions &&
+            data.captions.playerCaptionsTracklistRenderer &&
+            data.captions.playerCaptionsTracklistRenderer.captionTracks) ||
+          [];
+        if (tracks.length) {
+          return {
+            tracks: tracks.map(function (t) {
+              const mapped = mapTrack(t);
+              mapped.sourceVideoId = videoId;
+              return mapped;
+            }),
+            client: client.clientName,
+            errors: errors
+          };
+        }
+        errors.push(client.clientName + ' 无字幕轨');
+      } catch (err) {
+        errors.push(client.clientName + ': ' + err.message);
+      }
+    }
+  }
+  return { tracks: [], client: null, errors: errors };
 }
 
-// ---- 翻译任务 ----
+// ---- 字幕轨：timedtext 列表接口（列出人工字幕语言）----
+async function timedtextList(videoId) {
+  if (!videoId) return { tracks: [], errors: ['缺少 videoId'] };
+  const url = 'https://www.youtube.com/api/timedtext?type=list&v=' + encodeURIComponent(videoId);
+  try {
+    const res = await fetch(url, { credentials: 'include' });
+    const text = await res.text();
+    const tracks = [];
+    const re = /<track\s([^>]*)\/?>/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const attrs = m[1];
+      const lang = (attrs.match(/lang_code="([^"]*)"/) || [])[1] || '';
+      const name = (attrs.match(/lang_translated="([^"]*)"/) || [])[1] || lang;
+      const auto = /is_automatic="true"/.test(attrs);
+      if (!lang) continue;
+      tracks.push({
+        baseUrl:
+          'https://www.youtube.com/api/timedtext?v=' +
+          encodeURIComponent(videoId) +
+          '&lang=' +
+          encodeURIComponent(lang) +
+          '&fmt=json3',
+        name: name,
+        languageCode: lang,
+        kind: auto ? 'asr' : 'manual',
+        isTranslatable: true,
+        sourceVideoId: videoId
+      });
+    }
+    return { tracks: tracks, errors: [] };
+  } catch (err) {
+    return { tracks: [], errors: [err.message] };
+  }
+}
+
+// ---- 字幕抓取 ----
+async function loadCaptionTrack(url) {
+  // 依次尝试：json3 → 去掉 fmt 参数（服务端返回 XML）
+  const attempts = [];
+  const withFmt = withJson3(url);
+  attempts.push(withFmt);
+  const stripped = url.replace(/[?&]fmt=[^&]*/, '').replace(/[?&]+$/, '');
+  if (stripped && stripped !== withFmt) attempts.push(stripped);
+
+  let lastError = null;
+  for (const target of attempts) {
+    try {
+      const raw = await fetchCaptionBody(target);
+      const segments = normalizeSegments(parseCaptionPayload(raw));
+      if (segments.length) {
+        return { segments: segments, rawLength: raw.length, usedUrl: target };
+      }
+      lastError = '字幕响应为空（可能是 YouTube 尚未生成或该轨需要签名）';
+    } catch (err) {
+      lastError = err.message;
+    }
+  }
+  return { segments: [], rawLength: 0, error: lastError };
+}
+
 function serialize(videoId, fn) {
   const prev = chains.get(videoId) || Promise.resolve();
   const next = prev.then(fn, fn);
@@ -270,22 +421,38 @@ async function ensureOffscreen() {
   }
 }
 
-async function startAsr(tabId) {
+async function startAsr(msg, tabId) {
   const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
   await ensureOffscreen();
+  asrState.set(tabId, {
+    wall: Date.now() - (Number(msg.currentTime) || 0) * 1000,
+    videoId: msg.videoId || null,
+    index: 0
+  });
   await chrome.runtime.sendMessage({ type: 'vt:asr:start', streamId: streamId });
-  setStatus(tabId, { status: 'asr' });
+  setStatus(tabId, { status: 'asr', videoId: msg.videoId });
+  await pushToTab(tabId, { type: 'vt:status', status: 'asr', videoId: msg.videoId, message: '语音识别兜底已开启，正在听取音轨…' });
   return ok({ started: true });
 }
 
 async function handleAsrChunk(msg, sender) {
   const settings = await loadSettings();
   const tabId = sender.tab ? sender.tab.id : null;
-  const result = await transcribeBytes(msg.data, { mime: msg.mime, filename: 'chunk-' + msg.index + '.webm' });
+  const state = asrState.get(tabId) || { wall: Date.now(), videoId: null, index: 0 };
+
+  const result = await transcribeBytes(msg.data, {
+    mime: msg.mime,
+    filename: 'chunk-' + msg.index + '.webm',
+    prompt: msg.prompt || ''
+  });
   const segs = normalizeSegments(result.segments);
   if (!segs.length) return;
 
-  const videoId = msg.videoId || (await currentVideoId(tabId));
+  // chunk 时间戳是相对该块起点的，换算成视频时间轴
+  const chunkWall = Number(msg.startWall) || Date.now();
+  const offset = Math.max(0, (chunkWall - state.wall) / 1000);
+
+  const videoId = msg.videoId || state.videoId || (await currentVideoId(tabId));
   const job = jobs.get(videoId) || {
     videoId: videoId,
     title: '',
@@ -298,11 +465,19 @@ async function handleAsrChunk(msg, sender) {
     tabId: tabId
   };
   job.settings = settings;
+  job.sourceKind = 'asr';
   jobs.set(videoId, job);
 
   const known = new Set(job.segments.map(function (s) { return s.text; }));
   for (const s of segs) {
-    if (!known.has(s.text)) job.segments.push({ id: 'a' + (job.segments.length + 1), start: s.start, end: s.end, text: s.text });
+    if (!known.has(s.text)) {
+      job.segments.push({
+        id: 'a' + (job.segments.length + 1),
+        start: s.start + offset,
+        end: s.end + offset,
+        text: s.text
+      });
+    }
   }
   job.segments.sort(function (a, b) { return a.start - b.start; });
   job.segments = job.segments.map(function (s, i) { return Object.assign({}, s, { id: 'a' + (i + 1) }); });
@@ -382,6 +557,12 @@ async function handle(msg, tabId, sender) {
     case 'vt:caption':
       return ok(await loadCaptionTrack(msg.url));
 
+    case 'vt:innertube':
+      return ok(await innertubeTracks(msg.videoId));
+
+    case 'vt:caption-list':
+      return ok(await timedtextList(msg.videoId));
+
     case 'vt:settings:get':
       return ok(publicSettings(await loadSettings()));
 
@@ -426,16 +607,16 @@ async function handle(msg, tabId, sender) {
       return ok(statuses.get(tabId) || {});
 
     case 'vt:command': {
-      // 来自 popup / 右键菜单：把命令转发给页面
       await pushToTab(tabId, { type: 'vt:cmd', cmd: msg.cmd, payload: msg.payload || {} });
       return ok({ forwarded: true });
     }
 
     case 'vt:asr:start':
-      return await startAsr(tabId);
+      return await startAsr(msg, tabId);
 
     case 'vt:asr:stop':
       await chrome.runtime.sendMessage({ type: 'vt:asr:stop' }).catch(function () {});
+      asrState.delete(tabId);
       return ok({ stopped: true });
 
     case 'vt:asr:chunk':
@@ -456,12 +637,22 @@ chrome.runtime.onInstalled.addListener(function () {
       contexts: ['page', 'video', 'link'],
       documentUrlPatterns: ['https://*.youtube.com/*']
     });
+    chrome.contextMenus.create({
+      id: 'vt-asr-video',
+      title: '用「智译视频」语音识别兜底（无字幕轨时）',
+      contexts: ['page', 'video'],
+      documentUrlPatterns: ['https://*.youtube.com/*']
+    });
   });
 });
 
 chrome.contextMenus.onClicked.addListener(function (info, tab) {
-  if (info.menuItemId === 'vt-translate-video' && tab) {
+  if (!tab) return;
+  if (info.menuItemId === 'vt-translate-video') {
     chrome.tabs.sendMessage(tab.id, { type: 'vt:cmd', cmd: 'start', payload: {} }).catch(function () {});
+  }
+  if (info.menuItemId === 'vt-asr-video') {
+    chrome.tabs.sendMessage(tab.id, { type: 'vt:cmd', cmd: 'asr', payload: {} }).catch(function () {});
   }
 });
 
