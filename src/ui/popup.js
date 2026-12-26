@@ -154,6 +154,9 @@ async function init() {
       setStatus('复制失败，信息已输出到控制台', 'err');
     }
   });
+  $('btn-tools').addEventListener('click', () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL('src/ui/diagnostics.html') });
+  });
   $('btn-settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
   select.addEventListener('change', async () => {
     await saveSettings({ target: { lang: select.value } });
