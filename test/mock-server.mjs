@@ -9,6 +9,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, 'fixtures');
 
 export const chatRequests = [];
+export const counters = { innertube: 0, timedtext: 0 };
 
 const CAPTIONS = [
   { tStartMs: 0, dDurationMs: 3000, text: 'Welcome to the third lecture of our series on modern machine learning.' },
@@ -105,15 +106,32 @@ async function handleChat(req, res) {
   res.end(JSON.stringify(payload));
 }
 
+const CAPTIONS_BLOCK = [
+  "captions: {",
+  "  playerCaptionsTracklistRenderer: {",
+  "    captionTracks: [",
+  "      { baseUrl: 'https://www.youtube.com/api/timedtext?v=__VID__&lang=en&kind=manual', name: { simpleText: 'English' }, languageCode: 'en', kind: 'manual' },",
+  "      { baseUrl: 'https://www.youtube.com/api/timedtext?v=__VID__&lang=en&kind=asr', name: { simpleText: 'English (auto-generated)' }, languageCode: 'en', kind: 'asr' }",
+  "    ]",
+  "  }",
+  "}"
+].join('\n');
+
 function serveStatic(req, res) {
   const url = new URL(req.url, 'https://www.youtube.com');
   if (url.pathname === '/' || url.pathname === '/watch') {
-    const html = fs.readFileSync(path.join(here, 'mock-youtube.html'), 'utf8');
+    const raw = fs.readFileSync(path.join(here, 'mock-youtube.html'), 'utf8');
+    const videoId = url.searchParams.get('v') || 'TESTVID';
+    const scenario = url.searchParams.get('scenario') || 'page';
+    // scenario=innertube 时，页面里不带字幕轨，模拟「只有 innertube 接口能拿到」
+    const block = scenario === 'innertube' ? '' : CAPTIONS_BLOCK.replace(/__VID__/g, videoId);
+    const html = raw.replace('/*__CAPTIONS__*/', block);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
     return;
   }
   if (url.pathname === '/api/timedtext') {
+    counters.timedtext += 1;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(json3());
     return;
@@ -155,6 +173,35 @@ export function startServer(port = 8443) {
       key: fs.readFileSync(path.join(fixtures, 'key.pem'))
     },
     (req, res) => {
+      if (req.method === 'POST' && req.url.startsWith('/youtubei/v1/player')) {
+        counters.innertube += 1;
+        readJson(req)
+          .then((body) => {
+            const videoId = body.videoId || 'TESTVID';
+            const payload = {
+              videoDetails: { videoId: videoId, title: 'Mock Lecture (innertube)' },
+              captions: {
+                playerCaptionsTracklistRenderer: {
+                  captionTracks: [
+                    {
+                      baseUrl: 'https://www.youtube.com/api/timedtext?v=' + videoId + '&lang=en&kind=asr',
+                      name: { simpleText: 'English (auto-generated)' },
+                      languageCode: 'en',
+                      kind: 'asr'
+                    }
+                  ]
+                }
+              }
+            };
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(payload));
+          })
+          .catch(() => {
+            res.writeHead(400);
+            res.end('bad request');
+          });
+        return;
+      }
       if (req.method === 'POST' && req.url === '/v1/chat/completions') {
         handleChat(req, res).catch(() => {
           res.writeHead(500);
