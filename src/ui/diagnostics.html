@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="options.css" />
+    <link rel="stylesheet" href="diagnostics.css" />
+    <title>智译视频 · 诊断与字幕工具</title>
+  </head>
+  <body>
+    <div class="vt-wrap">
+      <header class="vt-page-head">
+        <img src="../icons/icon48.png" alt="" width="30" height="30" />
+        <div>
+          <h1>智译视频 · 诊断与字幕工具</h1>
+          <p class="hint">这一页直接在你自己的浏览器里向 YouTube 发真实请求，用来验证取轨链路是否正常。</p>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2>1. 批量取轨自检</h2>
+        <p class="hint">每行一个视频 ID 或完整链接。逐个走完整取轨链路：innertube 官方接口 → timedtext 列表 → 真实抓取并解析字幕，输出每一步的真实结果。</p>
+        <textarea id="ids" rows="7" placeholder="每行一个视频 ID 或 YouTube 链接"></textarea>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button id="btn-run" class="btn primary">开始自检</button>
+          <button id="btn-current" class="btn">加入当前标签页视频</button>
+          <button id="btn-preset" class="btn ghost">载入示例清单</button>
+          <button id="btn-copy" class="btn ghost">复制结果</button>
+        </div>
+        <div id="run-status" class="notice info" hidden></div>
+        <div id="run-table" class="vt-table-wrap"></div>
+      </section>
+
+      <section class="card">
+        <h2>2. 手动字幕源（取不到 YouTube 字幕时的兜底）</h2>
+        <p class="hint">导入本地 SRT / VTT 字幕，或直接粘贴字幕文本。插件会用同一套大模型翻译 + 二次校订 + 数字校验流程处理，并把双语字幕渲染到当前打开的 YouTube 播放器上。</p>
+        <div class="row">
+          <label for="file">字幕文件（.srt / .vtt / .txt）</label>
+          <input id="file" type="file" accept=".srt,.vtt,.txt" />
+        </div>
+        <div class="row">
+          <label for="text">或直接粘贴字幕文本</label>
+          <textarea id="text" rows="6" placeholder="每行一句，或粘贴完整 SRT 内容"></textarea>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="btn-import" class="btn primary">解析并翻译到当前播放器</button>
+          <button id="btn-fill-current" class="btn ghost">用当前视频字幕填充</button>
+        </div>
+        <div id="import-status" class="notice info" hidden></div>
+      </section>
+    </div>
+    <script type="module" src="diagnostics.js"></script>
+  </body>
+</html>
