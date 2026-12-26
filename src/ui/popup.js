@@ -84,6 +84,26 @@ async function init() {
     if (!activeTab) return;
     chrome.tabs.sendMessage(activeTab.id, { type: 'vt:cmd', cmd: 'export:srt' }).catch(() => {});
   });
+  $('btn-retry').addEventListener('click', async () => {
+    if (!activeTab) return;
+    await chrome.tabs.sendMessage(activeTab.id, { type: 'vt:cmd', cmd: 'reload' }).catch(() => {});
+    setTimeout(refresh, 600);
+  });
+  $('btn-asr').addEventListener('click', async () => {
+    if (!activeTab) return;
+    setStatus('正在启动语音识别（需允许捕获本标签页声音）…', '');
+    const res = await chrome.runtime.sendMessage({
+      type: 'vt:asr:start',
+      tabId: activeTab.id,
+      videoId: currentState ? currentState.videoId : null,
+      currentTime: currentState && currentState.currentTime ? currentState.currentTime : 0
+    });
+    if (res && res.ok === false) {
+      setStatus('语音识别启动失败：' + (res.error || '未知错误'), 'err');
+    } else {
+      setStatus('语音识别兜底已开启，正在听取音轨并翻译…', 'ok');
+    }
+  });
   $('btn-settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
   select.addEventListener('change', async () => {
     await saveSettings({ target: { lang: select.value } });
