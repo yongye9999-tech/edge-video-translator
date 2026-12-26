@@ -115,13 +115,35 @@ async function init() {
         return { error: err.message };
       }
     };
+    const probe = await grab({ type: 'vt:probe', probe: 'playerResponse' });
+    const videoId =
+      (currentState && currentState.videoId) ||
+      (probe && probe.videoId) ||
+      new URL(activeTab.url || '').searchParams.get('v');
+    // 实测抓取：拿探针给出的字幕地址真的去请求一次，看服务器怎么回
+    const track = probe && probe.captionTracks && probe.captionTracks[0];
+    let captionFetch = null;
+    if (track && track.baseUrl) {
+      const res = await grab({ type: 'vt:caption', url: track.baseUrl });
+      captionFetch = {
+        segments: res && res.segments ? res.segments.length : 0,
+        usedUrl: res && res.usedUrl ? res.usedUrl.slice(0, 160) : null,
+        error: res && res.error ? res.error : null,
+        sample: res && res.segments ? res.segments.slice(0, 2) : []
+      };
+    } else {
+      captionFetch = { error: '探针没有返回任何字幕地址' };
+    }
     const report = {
       when: new Date().toISOString(),
       page: activeTab.url,
       state: currentState,
-      probe: await grab({ type: 'vt:probe', probe: 'playerResponse' }),
-      innertube: await grab({ type: 'vt:innertube', videoId: currentState && currentState.videoId }),
-      captionList: await grab({ type: 'vt:caption-list', videoId: currentState && currentState.videoId })
+      stateNote: currentState ? '' : '内容脚本未响应：可能该页面需要刷新（扩展更新后旧页面里的内容脚本会失效）',
+      videoId: videoId,
+      probe: probe,
+      captionFetch: captionFetch,
+      innertube: await grab({ type: 'vt:innertube', videoId: videoId }),
+      captionList: await grab({ type: 'vt:caption-list', videoId: videoId })
     };
     const text = JSON.stringify(report, null, 2);
     try {
