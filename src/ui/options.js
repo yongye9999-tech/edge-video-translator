@@ -132,6 +132,10 @@ function bindTranslation() {
   $('glossaryEnabled').addEventListener('change', (e) => persist({ translation: { glossaryEnabled: e.target.checked } }));
   $('batchSize').addEventListener('change', (e) => persist({ translation: { batchSize: Number(e.target.value) } }));
   $('contextTurns').addEventListener('change', (e) => persist({ translation: { contextTurns: Number(e.target.value) } }));
+
+  $('asrFallback').addEventListener('change', (e) => persist({ asr: { fallbackEnabled: e.target.checked } }));
+  $('asrChunk').addEventListener('change', (e) => persist({ asr: { chunkSeconds: Number(e.target.value) } }));
+  $('asrLanguage').addEventListener('change', (e) => persist({ asr: { language: e.target.value.trim() } }));
 }
 
 function bindSubtitle() {
@@ -265,6 +269,11 @@ async function init() {
   $('glossaryEnabled').checked = settings.translation.glossaryEnabled !== false;
   $('batchSize').value = settings.translation.batchSize;
   $('contextTurns').value = settings.translation.contextTurns;
+
+  const asr = settings.asr || {};
+  $('asrFallback').checked = asr.fallbackEnabled !== false;
+  $('asrChunk').value = asr.chunkSeconds || 20;
+  $('asrLanguage').value = asr.language || '';
 
   const sub = settings.subtitle;
   $('mode').value = sub.mode;
