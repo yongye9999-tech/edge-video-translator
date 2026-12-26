@@ -5,7 +5,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, 'dist')
-VERSION = '1.0.2'
+VERSION = '1.0.3'
 
 INCLUDE_FILES = ['manifest.json', 'README.md', 'LICENSE']
 INCLUDE_DIRS = ['src']
