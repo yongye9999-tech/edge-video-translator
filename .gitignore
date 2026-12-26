@@ -1,0 +1,7 @@
+node_modules/
+test/.profile/
+test/fixtures/
+dist/
+*.zip
+.DS_Store
+*.log
