@@ -104,6 +104,34 @@ async function init() {
       setStatus('语音识别兜底已开启，正在听取音轨并翻译…', 'ok');
     }
   });
+  $('btn-diag').addEventListener('click', async () => {
+    if (!activeTab) return;
+    setStatus('正在收集诊断信息…', '');
+    const grab = async (msg) => {
+      try {
+        const res = await chrome.runtime.sendMessage(Object.assign({ tabId: activeTab.id }, msg));
+        return res && res.ok ? res.data : { error: (res && res.error) || '无返回' };
+      } catch (err) {
+        return { error: err.message };
+      }
+    };
+    const report = {
+      when: new Date().toISOString(),
+      page: activeTab.url,
+      state: currentState,
+      probe: await grab({ type: 'vt:probe', probe: 'playerResponse' }),
+      innertube: await grab({ type: 'vt:innertube', videoId: currentState && currentState.videoId }),
+      captionList: await grab({ type: 'vt:caption-list', videoId: currentState && currentState.videoId })
+    };
+    const text = JSON.stringify(report, null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('诊断信息已复制，直接粘贴到聊天窗口发我即可', 'ok');
+    } catch (_) {
+      console.log(text);
+      setStatus('复制失败，信息已输出到控制台', 'err');
+    }
+  });
   $('btn-settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
   select.addEventListener('change', async () => {
     await saveSettings({ target: { lang: select.value } });
