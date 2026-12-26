@@ -1,0 +1,62 @@
+{
+  "manifest_version": 3,
+  "name": "智译视频 · 高精度视频字幕翻译",
+  "short_name": "智译视频",
+  "version": "1.0.0",
+  "description": "为 YouTube 知识视频提供高精度字幕翻译：官方字幕轨 + 上下文感知大模型翻译，支持术语表、数字校验、双语/纯译文/卡拉OK显示、字幕导出。",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "src/icons/icon16.png",
+    "48": "src/icons/icon48.png",
+    "128": "src/icons/icon128.png"
+  },
+  "action": {
+    "default_title": "智译视频",
+    "default_popup": "src/ui/popup.html",
+    "default_icon": {
+      "16": "src/icons/icon16.png",
+      "48": "src/icons/icon48.png",
+      "128": "src/icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "src/background/service-worker.js",
+    "type": "module"
+  },
+  "options_ui": {
+    "page": "src/ui/options.html",
+    "open_in_tab": true
+  },
+  "permissions": [
+    "storage",
+    "scripting",
+    "tabCapture",
+    "offscreen",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "https://*.youtube.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*.youtube.com/*"],
+      "js": [
+        "src/content/ns.js",
+        "src/content/player.js",
+        "src/content/captions.js",
+        "src/content/overlay.js",
+        "src/content/panel.js",
+        "src/content/main.js"
+      ],
+      "css": ["src/content/content.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["src/ui/*.html", "src/ui/*.css"],
+      "matches": ["https://*.youtube.com/*"]
+    }
+  ]
+}
