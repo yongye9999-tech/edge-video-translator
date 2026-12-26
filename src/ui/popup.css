@@ -1,0 +1,97 @@
+.vt-popup {
+  width: 320px;
+  padding: 14px;
+  background: var(--bg);
+}
+
+.vt-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.vt-pop-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vt-pop-title strong {
+  font-size: 14px;
+}
+
+.vt-pop-title span {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 230px;
+}
+
+.vt-pop-status {
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin-bottom: 12px;
+  word-break: break-word;
+}
+
+.vt-pop-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.vt-pop-row {
+  margin-bottom: 12px;
+}
+
+.vt-pop-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.vt-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: #222731;
+  overflow: hidden;
+}
+
+.vt-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.25s ease;
+}
+
+.vt-pop-progress span {
+  color: var(--muted);
+  font-size: 11.5px;
+  min-width: 38px;
+  text-align: right;
+}
+
+.vt-pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.vt-pop-foot span {
+  color: var(--muted);
+  font-size: 11.5px;
+}
