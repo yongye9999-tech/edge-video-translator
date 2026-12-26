@@ -23,6 +23,12 @@
   </div>
 
   <script>
+    // 模拟 YouTube 播放器：自行发起带 PoToken 的字幕请求（扩展需要复用它）
+    (function () {
+      var vid = new URLSearchParams(location.search).get('v') || 'TESTVID';
+      fetch('https://www.youtube.com/api/timedtext?v=' + vid + '&signature=SIGTEST&pot=POTTEST&fmt=json3', { credentials: 'include' })
+        .catch(function () {});
+    })();
     window.ytInitialPlayerResponse = {
       videoDetails: {
         videoId: 'TESTVID',
