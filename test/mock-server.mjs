@@ -110,8 +110,8 @@ const CAPTIONS_BLOCK = [
   "captions: {",
   "  playerCaptionsTracklistRenderer: {",
   "    captionTracks: [",
-  "      { baseUrl: 'https://www.youtube.com/api/timedtext?v=__VID__&lang=en&kind=manual', name: { simpleText: 'English' }, languageCode: 'en', kind: 'manual' },",
-  "      { baseUrl: 'https://www.youtube.com/api/timedtext?v=__VID__&lang=en&kind=asr', name: { simpleText: 'English (auto-generated)' }, languageCode: 'en', kind: 'asr' }",
+  "      { baseUrl: 'https://www.youtube.com/api/timedtext?v=__VID__&ei=E1&exp=xpe&xoaf=5&xowf=1&signature=SIGTEST&key=yt8&kind=manual&lang=en', name: { simpleText: 'English' }, languageCode: 'en', kind: 'manual' },",
+  "      { baseUrl: 'https://www.youtube.com/api/timedtext?v=__VID__&ei=E1&exp=xpe&xoaf=5&xowf=1&signature=SIGTEST&key=yt8&kind=asr&lang=en', name: { simpleText: 'English (auto-generated)' }, languageCode: 'en', kind: 'asr' }",
   "    ]",
   "  }",
   "}"
@@ -132,6 +132,13 @@ function serveStatic(req, res) {
   }
   if (url.pathname === '/api/timedtext') {
     counters.timedtext += 1;
+    counters.lastTimedtextUrl = url.search;
+    // 模拟 YouTube 的签名校验：带 signature 的地址一旦追加额外参数即失效
+    if (url.searchParams.get('signature') && url.searchParams.get('fmt')) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'signature mismatch' } }));
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(json3());
     return;
@@ -184,7 +191,8 @@ export function startServer(port = 8443) {
                 playerCaptionsTracklistRenderer: {
                   captionTracks: [
                     {
-                      baseUrl: 'https://www.youtube.com/api/timedtext?v=' + videoId + '&lang=en&kind=asr',
+                      baseUrl:
+                        'https://www.youtube.com/api/timedtext?v=' + videoId + '&signature=SIGTEST&exp=xpe&key=yt8&kind=asr&lang=en',
                       name: { simpleText: 'English (auto-generated)' },
                       languageCode: 'en',
                       kind: 'asr'
