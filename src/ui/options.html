@@ -165,6 +165,26 @@
         <div id="data-result" class="notice info" hidden></div>
       </section>
 
+      <section class="card">
+        <h2>6. 语音识别兜底（视频没有字幕轨时）</h2>
+        <p class="hint">
+          当视频既没有人工字幕也没有自动字幕时，扩展会捕获本标签页音频，用 Whisper 兼容模型实时转写再翻译。
+          精度低于官方字幕轨，但能保证「至少有字幕可看」。需要模型服务支持 <code>/audio/transcriptions</code>（如 whisper-1、gpt-4o-transcribe）。
+        </p>
+        <label class="switch"><input id="asrFallback" type="checkbox" /> 允许使用语音识别兜底</label>
+        <div class="row two">
+          <div>
+            <label for="asrChunk">每段音频时长（秒）</label>
+            <input id="asrChunk" type="number" min="10" max="60" step="5" />
+          </div>
+          <div>
+            <label for="asrLanguage">音频语言（留空自动识别，如 en）</label>
+            <input id="asrLanguage" type="text" placeholder="en" />
+          </div>
+        </div>
+        <p class="hint">开启后，在视频页或扩展弹窗里点「语音识别兜底」即可启动（浏览器会提示共享标签页声音，允许即可）。</p>
+      </section>
+
       <p class="hint vt-foot-note">快捷键：Alt+T 切换双语/纯译文 · Alt+S 打开字幕面板 · Alt+E 导出 SRT</p>
     </div>
     <script type="module" src="options.js"></script>
