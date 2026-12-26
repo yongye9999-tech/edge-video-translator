@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startServer, chatRequests } from './mock-server.mjs';
+import { startServer, chatRequests, counters } from './mock-server.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -194,6 +194,24 @@ try {
 }
 const requestsAfter = chatRequests.length;
 check('重看视频命中缓存（无新增 API 请求）', cached && requestsAfter === requestsBefore, '新增请求 ' + (requestsAfter - requestsBefore) + ' 条');
+
+// 11. 页面内没有字幕轨时，回退到 innertube 官方接口
+const requestsBefore2 = chatRequests.length;
+const page2 = await context.newPage();
+await page2.goto('https://www.youtube.com/watch?v=TESTVID2&scenario=innertube', { waitUntil: 'domcontentloaded' });
+let fallbackOk = true;
+try {
+  await page2.waitForFunction(
+    () => (document.querySelector('#vt-overlay .vt-badge')?.textContent || '').includes('已就绪'),
+    { timeout: 40000 }
+  );
+} catch (_) {
+  fallbackOk = false;
+}
+check('页面无字幕轨时回退到 innertube 接口', fallbackOk && counters.innertube > 0, 'innertube 调用 ' + counters.innertube + ' 次');
+check('回退路径同样完成翻译', chatRequests.length - requestsBefore2 > 0, '新增翻译请求 ' + (chatRequests.length - requestsBefore2) + ' 条');
+await page2.screenshot({ path: path.join(SHOTS, 'youtube-innertube-fallback.png') });
+await page2.close();
 
 await page.screenshot({ path: path.join(SHOTS, 'youtube-bilingual.png') });
 await page.evaluate(() => document.dispatchEvent(new CustomEvent('vt:cmd', { detail: { cmd: 'mode:translated' } })));
