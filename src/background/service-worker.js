@@ -80,10 +80,15 @@ const PROBES = {
     } catch (e) {
       out.errors.push('ytInitialPlayerResponse: ' + e.message);
     }
+    function asObject(v) {
+      if (!v) return null;
+      if (typeof v === 'string') return JSON.parse(v);
+      return v;
+    }
     try {
       var mp = document.getElementById('movie_player');
       if (mp && typeof mp.getPlayerResponse === 'function') {
-        collect('movie_player.getPlayerResponse', JSON.parse(mp.getPlayerResponse()));
+        collect('movie_player.getPlayerResponse', asObject(mp.getPlayerResponse()));
       }
     } catch (e) {
       out.errors.push('movie_player: ' + e.message);
@@ -92,9 +97,9 @@ const PROBES = {
       var yp = document.querySelector('ytd-player');
       if (yp) {
         if (typeof yp.getPlayerResponse === 'function') {
-          collect('ytd-player.getPlayerResponse', JSON.parse(yp.getPlayerResponse()));
+          collect('ytd-player.getPlayerResponse', asObject(yp.getPlayerResponse()));
         } else if (yp.playerResponse) {
-          collect('ytd-player.playerResponse', JSON.parse(yp.playerResponse));
+          collect('ytd-player.playerResponse', asObject(yp.playerResponse));
         }
       }
     } catch (e) {
@@ -263,14 +268,22 @@ async function timedtextList(videoId) {
 
 // ---- 字幕抓取 ----
 async function loadCaptionTrack(url) {
-  // 依次尝试：json3 → 去掉 fmt 参数（服务端返回 XML）
+  // YouTube 现在的字幕地址带 signature/key/exp 等签名参数，
+  // 一旦追加任何额外参数（如 fmt=json3）签名就会失效并被拒绝。
+  // 因此必须「原样请求」优先，只有原样失败时才尝试带 fmt 的旧格式地址。
   const attempts = [];
-  const withFmt = withJson3(url);
-  attempts.push(withFmt);
-  const stripped = url.replace(/[?&]fmt=[^&]*/, '').replace(/[?&]+$/, '');
-  if (stripped && stripped !== withFmt) attempts.push(stripped);
+  const seen = {};
+  const push = (u) => {
+    if (u && !seen[u]) {
+      seen[u] = true;
+      attempts.push(u);
+    }
+  };
+  push(url);
+  push(withJson3(url));
+  push(url.replace(/[?&]fmt=[^&]*/, '').replace(/[?&]+$/, ''));
 
-  let lastError = null;
+  const errors = [];
   for (const target of attempts) {
     try {
       const raw = await fetchCaptionBody(target);
@@ -278,12 +291,12 @@ async function loadCaptionTrack(url) {
       if (segments.length) {
         return { segments: segments, rawLength: raw.length, usedUrl: target };
       }
-      lastError = '字幕响应为空（可能是 YouTube 尚未生成或该轨需要签名）';
+      errors.push('空响应');
     } catch (err) {
-      lastError = err.message;
+      errors.push(err.message);
     }
   }
-  return { segments: [], rawLength: 0, error: lastError };
+  return { segments: [], rawLength: 0, error: errors.join(' / ') || '字幕响应为空' };
 }
 
 function serialize(videoId, fn) {
@@ -554,8 +567,15 @@ async function handle(msg, tabId, sender) {
     case 'vt:probe':
       return ok(await runProbe(tabId, msg.probe));
 
-    case 'vt:caption':
-      return ok(await loadCaptionTrack(msg.url));
+    case 'vt:caption': {
+      const data = await loadCaptionTrack(msg.url);
+      return ok({
+        segments: data.segments,
+        count: data.segments.length,
+        usedUrl: data.usedUrl || null,
+        error: data.error || null
+      });
+    }
 
     case 'vt:innertube':
       return ok(await innertubeTracks(msg.videoId));
