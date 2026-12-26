@@ -30,6 +30,10 @@ YouTube 官方字幕轨（人工字幕优先）
 
 ## 安装
 
+> ⚠️ **从 GitHub 克隆时必看**：GitHub 不托管本项目的 PNG 二进制图标（内容 API 限制），
+> 克隆后请先执行一次 `npm run icons`（或 `npm install`，会自动生成），否则浏览器会因图标缺失而拒绝加载扩展。
+> 仓库已内置 `assets/icons.b64.json`，该命令会还原出与发布包完全一致的图标，无需额外依赖。
+
 ### 方式一：加载已打包的 zip（Edge / Chrome 均可）
 
 1. 下载仓库根目录的 `dist/智译视频-v1.0.0.zip`（或自行执行 `npm run package` 生成）。
@@ -43,12 +47,12 @@ YouTube 官方字幕轨（人工字幕优先）
 
 ```bash
 git clone <repo-url> && cd edge-video-translator
-npm run icons        # 生成 src/icons/*.png（仓库已内置生成脚本）
+npm run icons        # 生成 src/icons/*.png（从 assets/icons.b64.json 还原，无需额外依赖）
 npm run package      # 生成 dist/*.zip
 ```
 
-> 图标由 `scripts/make-icons.py` 以代码绘制，克隆后执行一次 `npm run icons` 即可生成（依赖 `pillow`）。
-> 官方发布包 `dist/*.zip` 已内置图标，无需额外操作。
+> 图标由 `scripts/make-icons.py` 还原：优先使用 `assets/icons.b64.json` 中的内置素材（零依赖），
+> 素材缺失时才用 Pillow 以代码绘制同样的图形。官方发布包 `dist/*.zip` 已内置图标。
 
 ---
 
