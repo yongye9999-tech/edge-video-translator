@@ -6,7 +6,7 @@ import { transcribeBytes } from '../core/asr.js';
 import { fetchCaptionBody, parseCaptionPayload, normalizeSegments, withJson3 } from '../core/captions.js';
 import { translateJob, translateOne } from '../core/translator.js';
 import * as cache from '../core/cache.js';
-import { toSrt, toVtt, toPlainText, toMarkdown } from '../core/srt.js';
+import { toSrt, toVtt, toPlainText, toMarkdown, parseSubtitleFile } from '../core/srt.js';
 
 const INNERTUBE_KEYS = [
   'AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30',
@@ -167,6 +167,68 @@ async function runProbe(tabId, probe) {
     func: func
   });
   return results && results[0] ? results[0].result : null;
+}
+
+// ---- MAIN world：复用播放器自己发出的（带 PoToken 的）字幕请求 ----
+// YouTube 现在的 timedtext 必须携带 PoToken(pot)，否则返回 200 + 空 body；
+// 且任何参数增删都会破坏签名，所以只能原封不动复用播放器请求过的那个 URL。
+async function mainWorldCollectCaptionUrls(tabId, trigger) {
+  const func = function (shouldTrigger) {
+    function collect() {
+      var out = [];
+      try {
+        performance.getEntriesByType('resource').forEach(function (e) {
+          var u = e.name;
+          if (u.indexOf('/api/timedtext') !== -1 && u.indexOf('pot=') !== -1) out.push(u);
+        });
+      } catch (err) {
+        // ignore
+      }
+      return out;
+    }
+    var result = { urls: collect(), triggered: false, ccState: null };
+    try {
+      var btn = document.querySelector('.ytp-subtitles-button');
+      if (btn) {
+        result.ccState = btn.getAttribute('aria-pressed');
+        if (shouldTrigger && !result.urls.length) {
+          btn.click();
+          result.triggered = true;
+        }
+      }
+    } catch (err) {
+      // ignore
+    }
+    return result;
+  };
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tabId },
+    world: 'MAIN',
+    func: func,
+    args: [!!trigger]
+  });
+  return results && results[0] ? results[0].result : { urls: [], triggered: false };
+}
+
+async function mainWorldFetchCaption(tabId, url) {
+  const func = function (target) {
+    return fetch(target, { credentials: 'include' })
+      .then(function (r) {
+        return r.text().then(function (t) {
+          return { status: r.status, text: t };
+        });
+      })
+      .catch(function (err) {
+        return { status: 0, text: '', error: String(err && err.message) };
+      });
+  };
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: tabId },
+    world: 'MAIN',
+    func: func,
+    args: [url]
+  });
+  return results && results[0] ? results[0].result : { status: 0, text: '', error: '无响应' };
 }
 
 // ---- 字幕轨：innertube 官方接口（自动字幕最可靠的来源）----
@@ -410,6 +472,13 @@ async function startTranslation(payload, tabId) {
   };
   jobs.set(job.videoId, job);
 
+  // 把原始字幕同步给页面（手动导入 / ASR 兜底都依赖这一步）
+  await pushToTab(tabId, {
+    type: 'vt:segments-original',
+    videoId: job.videoId,
+    items: job.segments
+  });
+
   serialize(job.videoId, function () {
     return runJob(job, tabId);
   }).catch(function (err) {
@@ -575,6 +644,69 @@ async function handle(msg, tabId, sender) {
         usedUrl: data.usedUrl || null,
         error: data.error || null
       });
+    }
+
+    case 'vt:caption:player-urls':
+      return ok(await mainWorldCollectCaptionUrls(tabId, msg.trigger));
+
+    case 'vt:caption:fetch': {
+      const res = await mainWorldFetchCaption(tabId, msg.url);
+      return ok(res);
+    }
+
+    case 'vt:caption:parse-raw': {
+      const segments = normalizeSegments(parseCaptionPayload(msg.text || ''));
+      return ok({ segments: segments, count: segments.length });
+    }
+
+    case 'vt:caption:parse': {
+      const segments = normalizeSegments(parseSubtitleFile(msg.text || '', msg.format));
+      return ok({ segments: segments, count: segments.length });
+    }
+
+    case 'vt:selftest': {
+      const ids = (msg.videoIds || []).slice(0, 30);
+      const results = [];
+      for (const videoId of ids) {
+        const item = { videoId: videoId, steps: [], ok: false };
+        const t0 = Date.now();
+        try {
+          const it = await innertubeTracks(videoId);
+          item.steps.push({
+            source: 'innertube',
+            tracks: it.tracks.length,
+            client: it.client,
+            error: it.errors && it.errors.length ? it.errors[0] : null
+          });
+          let tracks = it.tracks || [];
+          if (!tracks.length) {
+            const list = await timedtextList(videoId);
+            item.steps.push({
+              source: 'timedtext-list',
+              tracks: list.tracks.length,
+              error: list.errors && list.errors.length ? list.errors[0] : null
+            });
+            tracks = list.tracks || [];
+          }
+          if (tracks.length) {
+            const track = tracks.filter((t) => t.kind !== 'asr')[0] || tracks[0];
+            const cap = await loadCaptionTrack(track.baseUrl);
+            item.steps.push({
+              source: 'caption-fetch',
+              segments: cap.segments.length,
+              error: cap.error || null,
+              usedUrl: cap.usedUrl ? cap.usedUrl.slice(0, 120) : null
+            });
+            item.ok = cap.segments.length > 0;
+            item.sample = cap.segments.slice(0, 1);
+          }
+        } catch (err) {
+          item.error = err.message;
+        }
+        item.ms = Date.now() - t0;
+        results.push(item);
+      }
+      return ok({ results: results });
     }
 
     case 'vt:innertube':
