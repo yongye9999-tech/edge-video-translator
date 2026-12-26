@@ -177,8 +177,8 @@ if (download) {
 check('导出 SRT 成功', srt.includes('-->') && srt.includes('译文：'), (srt.match(/\n\d+\n/g) || []).length + ' 条字幕');
 
 check(
-  '签名字幕地址被原样请求（未追加 fmt 参数）',
-  counters.lastTimedtextUrl && !/[?&]fmt=/.test(counters.lastTimedtextUrl),
+  '字幕通过带 PoToken 的地址取到（与真实 YouTube 一致）',
+  counters.lastTimedtextUrl && /[?&]pot=/.test(counters.lastTimedtextUrl),
   counters.lastTimedtextUrl || '(无请求)'
 );
 
