@@ -1,0 +1,178 @@
+// 本地 HTTPS mock：模拟 YouTube 页面 + 字幕轨接口 + OpenAI 兼容接口。
+import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fixtures = path.join(here, 'fixtures');
+
+export const chatRequests = [];
+
+const CAPTIONS = [
+  { tStartMs: 0, dDurationMs: 3000, text: 'Welcome to the third lecture of our series on modern machine learning.' },
+  { tStartMs: 3000, dDurationMs: 3000, text: 'Today we dive into the transformer architecture and why it replaced recurrence.' },
+  { tStartMs: 6000, dDurationMs: 3000, text: 'A standard model has 80 layers and 12 attention heads per block.' },
+  { tStartMs: 9000, dDurationMs: 3000, text: 'Training cost scaled to 1.5 trillion tokens for the largest run.' },
+  { tStartMs: 12000, dDurationMs: 3000, text: 'Each attention head learns a different relation over the sequence.' },
+  { tStartMs: 15000, dDurationMs: 3000, text: 'Residual connections keep gradients stable across 80 layers.' },
+  { tStartMs: 18000, dDurationMs: 3000, text: 'The key insight is that attention is permutation invariant by design.' },
+  { tStartMs: 21000, dDurationMs: 3000, text: 'Position embeddings restore the order that attention discards.' },
+  { tStartMs: 24000, dDurationMs: 3000, text: 'In practice, 64 heads give more parallel paths than 12 heads.' },
+  { tStartMs: 27000, dDurationMs: 3000, text: 'Next time we will benchmark attention against convolutional models.' }
+];
+
+function json3() {
+  return JSON.stringify({
+    events: CAPTIONS.map((c) => ({
+      tStartMs: c.tStartMs,
+      dDurationMs: c.dDurationMs,
+      segs: [{ utf8: c.text }]
+    }))
+  });
+}
+
+const GLOSSARY = { transformer: 'Transformer 架构' };
+
+function translateSource(text) {
+  let out = '译文：' + text;
+  if (/transformer/i.test(text)) {
+    out = out.replace(/transformers?/gi, GLOSSARY.transformer);
+  }
+  return out;
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => (raw += chunk));
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(raw || '{}'));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  });
+}
+
+async function handleChat(req, res) {
+  const body = await readJson(req);
+  const system = (body.messages && body.messages[0] && body.messages[0].content) || '';
+  let user = {};
+  try {
+    user = JSON.parse((body.messages && body.messages[1] && body.messages[1].content) || '{}');
+  } catch (_) {
+    user = {};
+  }
+  chatRequests.push({ system, user, model: body.model });
+
+  let items = [];
+  if (system.includes('字幕修正助手')) {
+    // 修复：把缺失的数字补回去，但故意让 s2 保持错误，用于验证质检标记
+    for (const item of user.items || []) {
+      const src = item.source || '';
+      const num = (src.match(/\d+/g) || []).join(' ');
+      let text = item.translation || '';
+      if (item.id !== 's3' && num && !text.includes(num)) {
+        text = text + '（' + num + '）';
+      }
+      items.push({ id: item.id, text });
+    }
+  } else if (system.includes('字幕校对员')) {
+    for (const seg of user.segments || []) {
+      items.push({ id: seg.id, text: seg.translation });
+    }
+  } else {
+    for (const seg of user.segments || []) {
+      let text = translateSource(seg.source);
+      if (seg.id === 's3') {
+        // 故意丢掉数字 80，触发数字一致性质检
+        text = text.replace(/\d+/g, '');
+      }
+      items.push({ id: seg.id, text });
+    }
+  }
+
+  const payload = {
+    id: 'mock-' + chatRequests.length,
+    object: 'chat.completion',
+    choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify({ items }) }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 100, completion_tokens: 100 }
+  };
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+function serveStatic(req, res) {
+  const url = new URL(req.url, 'https://www.youtube.com');
+  if (url.pathname === '/' || url.pathname === '/watch') {
+    const html = fs.readFileSync(path.join(here, 'mock-youtube.html'), 'utf8');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+    return;
+  }
+  if (url.pathname === '/api/timedtext') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(json3());
+    return;
+  }
+  if (url.pathname === '/media/sample.mp4') {
+    const file = path.join(fixtures, 'sample.mp4');
+    const stat = fs.statSync(file);
+    res.writeHead(200, {
+      'Content-Type': 'video/mp4',
+      'Content-Length': stat.size,
+      'Accept-Ranges': 'bytes'
+    });
+    fs.createReadStream(file).pipe(res);
+    return;
+  }
+  if (url.pathname === '/v1/models') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ object: 'list', data: [{ id: 'mock-model' }, { id: 'mock-mini' }] }));
+    return;
+  }
+  if (url.pathname === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  if (url.pathname === '/__requests') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(chatRequests));
+    return;
+  }
+  res.writeHead(404, { 'Content-Type': 'text/plain' });
+  res.end('not found');
+}
+
+export function startServer(port = 8443) {
+  const server = https.createServer(
+    {
+      cert: fs.readFileSync(path.join(fixtures, 'cert.pem')),
+      key: fs.readFileSync(path.join(fixtures, 'key.pem'))
+    },
+    (req, res) => {
+      if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+        handleChat(req, res).catch(() => {
+          res.writeHead(500);
+          res.end('mock error');
+        });
+        return;
+      }
+      serveStatic(req, res);
+    }
+  );
+  return new Promise((resolve) => {
+    server.listen(port, '127.0.0.1', () => resolve(server));
+  });
+}
+
+if (process.argv[1] && process.argv[1].endsWith('mock-server.mjs')) {
+  const port = Number(process.env.PORT || 443);
+  startServer(port).then(() => {
+    console.log('mock server on https://127.0.0.1:' + port);
+  });
+}
