@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="options.css" />
+    <title>智译视频 · 设置</title>
+  </head>
+  <body>
+    <div class="vt-wrap">
+      <header class="vt-page-head">
+        <img src="../icons/icon48.png" alt="" width="30" height="30" />
+        <div>
+          <h1>智译视频 · 设置</h1>
+          <p class="hint">用官方字幕轨 + 上下文感知大模型翻译，取代浏览器内置那套低质量听写。</p>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2>1. 模型服务</h2>
+        <p class="hint">任何兼容 OpenAI <code>/v1/chat/completions</code> 的服务都可以。API Key 只保存在本机浏览器，不上传第三方。</p>
+        <div class="row two">
+          <div>
+            <label for="preset">服务商预设</label>
+            <select id="preset"></select>
+          </div>
+          <div>
+            <label for="targetLang">翻译目标语言</label>
+            <select id="targetLang"></select>
+          </div>
+        </div>
+        <div class="row two">
+          <div>
+            <label for="baseUrl">Base URL</label>
+            <input id="baseUrl" type="text" placeholder="https://api.openai.com/v1" />
+          </div>
+          <div>
+            <label for="apiKey">API Key</label>
+            <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
+          </div>
+        </div>
+        <div class="row three">
+          <div>
+            <label for="translateModel">翻译模型</label>
+            <input id="translateModel" type="text" placeholder="gpt-4o-mini" />
+          </div>
+          <div>
+            <label for="asrModel">听写模型（兜底用）</label>
+            <input id="asrModel" type="text" placeholder="whisper-1" />
+          </div>
+          <div>
+            <label for="temperature">temperature</label>
+            <input id="temperature" type="number" min="0" max="1" step="0.05" />
+          </div>
+        </div>
+        <div class="row two">
+          <div>
+            <label for="timeoutSec">超时（秒）</label>
+            <input id="timeoutSec" type="number" min="30" max="600" step="10" />
+          </div>
+          <div style="display:flex;align-items:flex-end;gap:8px">
+            <button id="btn-test" class="btn">测试连接</button>
+            <button id="btn-models" class="btn ghost">拉取模型列表</button>
+          </div>
+        </div>
+        <div id="conn-result" class="notice info" hidden></div>
+      </section>
+
+      <section class="card">
+        <h2>2. 翻译策略</h2>
+        <p class="hint">默认参数即为「高精度」配置：带上下文、二次校订、数字校验与自动修复。</p>
+        <label class="switch"><input id="autoTranslate" type="checkbox" /> 打开视频时自动开始翻译</label>
+        <label class="switch"><input id="twoPass" type="checkbox" /> 二次校订（对照原文复核并修正译文，精度更高、Token 翻倍）</label>
+        <label class="switch"><input id="autoRepair" type="checkbox" /> 自动修复质检未通过的句子</label>
+        <label class="switch"><input id="numbersMustMatch" type="checkbox" /> 数字/单位必须与原文一致（强烈建议开启）</label>
+        <label class="switch"><input id="glossaryEnabled" type="checkbox" /> 启用下方术语表</label>
+        <div class="row two">
+          <div>
+            <label for="batchSize">每批句数（越大越快、越贵）</label>
+            <input id="batchSize" type="number" min="4" max="60" step="1" />
+          </div>
+          <div>
+            <label for="contextTurns">上下文句数（带前文翻译，保证衔接与指代准确）</label>
+            <input id="contextTurns" type="number" min="0" max="30" step="1" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>3. 字幕样式</h2>
+        <div class="row two">
+          <div>
+            <label for="mode">默认显示</label>
+            <select id="mode">
+              <option value="bilingual">双语（原声 + 译文）</option>
+              <option value="translated">仅译文</option>
+              <option value="off">不显示</option>
+            </select>
+          </div>
+          <div>
+            <label for="position">位置</label>
+            <select id="position">
+              <option value="bottom">底部</option>
+              <option value="top">顶部</option>
+            </select>
+          </div>
+        </div>
+        <div class="row three">
+          <div>
+            <label for="fontSize">字号</label>
+            <input id="fontSize" type="number" min="12" max="48" step="1" />
+          </div>
+          <div>
+            <label for="bottomOffset">距底部（px）</label>
+            <input id="bottomOffset" type="number" min="0" max="220" step="2" />
+          </div>
+          <div>
+            <label for="bgOpacity">背景不透明度</label>
+            <input id="bgOpacity" type="number" min="0" max="1" step="0.05" />
+          </div>
+        </div>
+        <div class="row three">
+          <div>
+            <label for="originalColor">原文字色</label>
+            <input id="originalColor" type="text" placeholder="#d7d7d7" />
+          </div>
+          <div>
+            <label for="translatedColor">译文字色</label>
+            <input id="translatedColor" type="text" placeholder="#ffffff" />
+          </div>
+          <div>
+            <label for="highlightColor">逐词高亮色</label>
+            <input id="highlightColor" type="text" placeholder="#ffd54f" />
+          </div>
+        </div>
+        <label class="switch"><input id="karaoke" type="checkbox" /> 逐词卡拉OK高亮</label>
+        <label class="switch"><input id="hideYouTubeCaption" type="checkbox" /> 隐藏 YouTube 自带字幕（避免重叠）</label>
+        <div class="vt-preview" id="preview">
+          <div class="vt-preview-orig">This is the original caption line from the video.</div>
+          <div class="vt-preview-trans">这是视频字幕的译文效果预览</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>4. 术语表</h2>
+        <p class="hint">为专业领域固定译法，翻译时强制使用。同一个词全片保持一致。</p>
+        <div id="glossary-rows" class="vt-glossary"></div>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button id="btn-add-term" class="btn">添加术语</button>
+          <button id="btn-export-glossary" class="btn ghost">导出 JSON</button>
+          <button id="btn-import-glossary" class="btn ghost">导入 JSON</button>
+          <input id="file-glossary" type="file" accept="application/json" hidden />
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>5. 数据</h2>
+        <p class="hint">翻译结果按「视频 + 目标语言 + 模型」缓存，重看时秒开。</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="btn-clear-cache" class="btn danger">清空翻译缓存</button>
+          <button id="btn-export-settings" class="btn ghost">导出设置</button>
+          <button id="btn-import-settings" class="btn ghost">导入设置</button>
+          <input id="file-settings" type="file" accept="application/json" hidden />
+        </div>
+        <div id="data-result" class="notice info" hidden></div>
+      </section>
+
+      <p class="hint vt-foot-note">快捷键：Alt+T 切换双语/纯译文 · Alt+S 打开字幕面板 · Alt+E 导出 SRT</p>
+    </div>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>
