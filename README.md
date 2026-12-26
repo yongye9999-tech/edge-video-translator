@@ -112,10 +112,11 @@ npm run package      # 生成 dist/*.zip
 
 YouTube 的字幕数据并不总是放在同一个地方，自动字幕还常常是「点了字幕按钮之后才异步生成」的。这套扩展按下面的顺序兜底：
 
-1. **多源扫描**：依次读取播放器对象（`movie_player.getPlayerResponse()` / `ytd-player`）、`ytInitialPlayerResponse`、`ytplayer.config.args.player_response`，合并去重。
-2. **innertube 官方接口**：上面都拿不到时，直接调用 YouTube 的 `youtubei/v1/player` 接口取字幕轨（自动字幕最可靠的来源）。
-3. **timedtext 列表接口**：枚举该视频可用的人工字幕语言。
-4. **等待生成**：YouTube 可能正在生成自动字幕，此时会轮询等待最多 30 秒，徽标显示「等待 YouTube 生成字幕…」。
+1. **复用播放器的字幕请求（首选）**：YouTube 的 timedtext 现在必须携带 **PoToken**（`pot=`），否则一律返回 200 + 空 body；而且任何参数增删都会破坏签名（实测改一个 `sparams` 的逗号编码就变 404）。因此扩展的做法是**原封不动复用播放器自己发出的那条带 pot 的请求**（从 `performance` 资源记录中捕获，在 MAIN world 里带 Cookie 抓取）；拿不到时自动开关一次字幕触发新请求，并在 pot 失效时重取。
+2. **多源扫描**：依次读取播放器对象（`movie_player.getPlayerResponse()` / `ytd-player`）、`ytInitialPlayerResponse`、`ytplayer.config.args.player_response`，合并去重。
+3. **innertube 官方接口**：上面都拿不到时，直接调用 YouTube 的 `youtubei/v1/player` 接口取字幕轨。
+4. **timedtext 列表接口**：枚举该视频可用的人工字幕语言。
+5. **等待生成**：YouTube 可能正在生成自动字幕，此时会轮询等待最多 30 秒，徽标显示「等待 YouTube 生成字幕…」。
 
 以上都失败时，徽标会显示具体原因，**点右上角徽标即可重试**；也可以直接用 **语音识别兜底**。
 
