@@ -1,4 +1,4 @@
-// 内容脚本主控：初始化、翻译触发、消息处理、快捷键。
+// 内容脚本主控：初始化、字幕轨回退与等待、翻译触发、消息处理、快捷键。
 (function () {
   var VT = window.VT;
   var initialized = false;
@@ -10,6 +10,10 @@
     if (VT.panel.el) VT.panel.renderFoot();
   }
 
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
   function resetState() {
     VT.state.segments = [];
     VT.state.translations = new Map();
@@ -18,6 +22,7 @@
     VT.state.total = 0;
     VT.state.activeIndex = -1;
     VT.state.sourceLabel = '';
+    VT.state.diag = null;
     VT.overlay.clear();
     VT.overlay.setStatus(VT.state);
     if (VT.panel.el) {
@@ -31,7 +36,6 @@
       if (!it || !it.id) return;
       var text = it.text || it.translated || '';
       if (it.original) {
-        // 缓存命中：补齐原文
         for (var i = 0; i < VT.state.segments.length; i++) {
           if (VT.state.segments[i].id === it.id && !VT.state.segments[i].text) {
             VT.state.segments[i].text = it.original;
@@ -43,35 +47,73 @@
     if (VT.panel.el) VT.panel.render();
   }
 
-  async function loadVideo() {
+  function noCaptionMessage(info) {
+    var diag = (info && info.diag) || {};
+    if (diag.probeError) {
+      return '读取页面字幕数据失败（' + diag.probeError + '）。点右上角徽标可重试，或用「语音识别兜底」。';
+    }
+    var it = diag.innertube;
+    if (it && it.errors && it.errors.length) {
+      return 'YouTube 未提供字幕轨（该视频可能关闭了字幕）。点右上角徽标可重试，或用「语音识别兜底」。';
+    }
+    return 'YouTube 暂无字幕轨（自动字幕可能仍在生成）。点右上角徽标可重试，或用「语音识别兜底」。';
+  }
+
+  // YouTube 的自动字幕是点「字幕」后才异步生成的，这里轮询等待一小段时间
+  async function waitForCaptions(firstInfo, rounds) {
+    var total = rounds == null ? 6 : rounds;
+    for (var i = 1; i <= total; i++) {
+      setStatus('loading', '等待 YouTube 生成字幕…（' + i + '/' + total + '）');
+      await sleep(5000);
+      var info = await VT.captions.detect();
+      if (info && info.tracks.length) return info;
+    }
+    return null;
+  }
+
+  async function loadVideo(options) {
+    var opts = options || {};
     resetState();
     setStatus('loading', '正在读取视频字幕…');
+    var info = null;
     try {
-      var info = await VT.captions.detect();
-      VT.state.videoId = info.videoId;
-      VT.state.title = info.title;
-      if (!info.tracks.length) {
-        setStatus('error', '该视频没有可用字幕轨。可在「设置」里开启语音识别兜底');
-        return;
-      }
-      var track = info.chosen;
-      VT.state.sourceLang = track.languageCode;
-      VT.state.sourceKind = track.kind;
-      VT.state.sourceLabel = (track.name || track.languageCode) + (track.kind === 'asr' ? '（自动）' : '');
-      var segments = await VT.captions.load(track, VT.state.videoId);
-      if (!segments.length) {
-        setStatus('error', '字幕轨解析为空，换一个语言再试');
-        return;
-      }
-      VT.state.segments = segments;
-      VT.state.total = segments.length;
-      setStatus('ready', '已获取 ' + segments.length + ' 条字幕');
-      if (VT.panel.el) VT.panel.render();
-      if (VT.state.settings && VT.state.settings.target.autoTranslate) {
-        startTranslation(false);
-      }
+      info = await VT.captions.detect();
     } catch (err) {
-      setStatus('error', err.message);
+      setStatus('error', '读取页面字幕数据失败：' + err.message);
+      return;
+    }
+    VT.state.diag = info.diag;
+    VT.state.videoId = info.videoId;
+    VT.state.title = info.title;
+
+    if (!info.tracks.length) {
+      var waited = opts.noWait ? null : await waitForCaptions(info, opts.waitRounds);
+      if (!waited) {
+        setStatus('error', noCaptionMessage(info));
+        return;
+      }
+      info = waited;
+      VT.state.diag = info.diag;
+      VT.state.videoId = info.videoId || VT.state.videoId;
+    }
+
+    var track = info.chosen;
+    VT.state.sourceLang = track.languageCode;
+    VT.state.sourceKind = track.kind;
+    VT.state.sourceLabel =
+      (track.name || track.languageCode) + (track.kind === 'asr' ? '（自动字幕）' : '（人工字幕）');
+
+    var segments = await VT.captions.load(track, VT.state.videoId);
+    if (!segments.length) {
+      setStatus('error', '字幕轨拿到了但内容为空，可能是 YouTube 尚未生成完成。点徽标重试或用语音识别兜底。');
+      return;
+    }
+    VT.state.segments = segments;
+    VT.state.total = segments.length;
+    setStatus('ready', '已获取 ' + segments.length + ' 条字幕');
+    if (VT.panel.el) VT.panel.render();
+    if (VT.state.settings && VT.state.settings.target.autoTranslate) {
+      startTranslation(false);
     }
   }
 
@@ -98,6 +140,19 @@
     }
   }
 
+  async function startAsr() {
+    setStatus('asr', '正在启动语音识别（需要允许捕获本标签页声音）…');
+    try {
+      await VT.util.send({
+        type: 'vt:asr:start',
+        videoId: VT.state.videoId,
+        currentTime: VT.player.currentTime()
+      });
+    } catch (err) {
+      setStatus('error', '语音识别启动失败：' + err.message + '（请改用扩展图标上的「语音识别兜底」按钮）');
+    }
+  }
+
   function handleCommand(cmd, payload) {
     switch (cmd) {
       case 'start':
@@ -107,7 +162,10 @@
         startTranslation(true);
         break;
       case 'reload':
-        loadVideo();
+        loadVideo({ noWait: false });
+        break;
+      case 'asr':
+        startAsr();
         break;
       case 'mode:bilingual':
         VT.overlay.setMode('bilingual');
@@ -144,7 +202,9 @@
       case 'vt:status':
         if (msg.done != null) VT.state.done = msg.done;
         if (msg.total != null) VT.state.total = msg.total;
-        setStatus(msg.status === 'warn' ? 'translating' : msg.status, msg.message);
+        if (msg.status === 'asr') setStatus('asr', msg.message || '语音识别中…');
+        else if (msg.status === 'warn') setStatus('translating', msg.message);
+        else setStatus(msg.status, msg.message);
         break;
       case 'vt:segments':
         applyItems(msg.items);
@@ -198,7 +258,9 @@
       issues: VT.state.issues.size,
       sourceLabel: VT.state.sourceLabel,
       hasKey: !!(VT.state.settings && VT.state.settings.provider && VT.state.settings.provider.hasKey),
-      targetLang: VT.state.settings ? VT.state.settings.target.lang : ''
+      targetLang: VT.state.settings ? VT.state.settings.target.lang : '',
+      currentTime: VT.player.currentTime(),
+      diag: VT.state.diag
     };
   }
 
@@ -231,7 +293,7 @@
     try {
       VT.state.settings = await VT.util.send({ type: 'vt:settings:get' });
     } catch (err) {
-      VT.state.settings = { subtitle: {}, target: { lang: 'zh-Hans' }, provider: {} };
+      VT.state.settings = { subtitle: {}, target: { lang: 'zh-Hans' }, provider: {}, asr: {} };
     }
     VT.state.mode = (VT.state.settings.subtitle && VT.state.settings.subtitle.mode) || 'bilingual';
     VT.overlay.applyStyle(VT.state.settings);
