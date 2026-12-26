@@ -130,13 +130,29 @@ function serveStatic(req, res) {
     res.end(html);
     return;
   }
+  if (url.pathname === '/api/timedtext' && url.searchParams.get('type') === 'list') {
+    counters.timedtext += 1;
+    const xml =
+      '<?xml version="1.0" encoding="utf-8" ?><transcript>' +
+      '<track id="0" name="" lang_code="en" lang_original="English" lang_translated="English (auto-generated)" is_default="true" is_automatic="true"/>' +
+      '</transcript>';
+    res.writeHead(200, { 'Content-Type': 'text/xml' });
+    res.end(xml);
+    return;
+  }
   if (url.pathname === '/api/timedtext') {
     counters.timedtext += 1;
     counters.lastTimedtextUrl = url.search;
     // 模拟 YouTube 的签名校验：带 signature 的地址一旦追加额外参数即失效
-    if (url.searchParams.get('signature') && url.searchParams.get('fmt')) {
+    if (url.searchParams.get('signature') && url.searchParams.get('fmt') && !url.searchParams.get('pot')) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'signature mismatch' } }));
+      return;
+    }
+    // 缺少 PoToken 一律返回 200 + 空 body（与真实 YouTube 行为一致）
+    if (!url.searchParams.get('pot')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=UTF-8' });
+      res.end('');
       return;
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
