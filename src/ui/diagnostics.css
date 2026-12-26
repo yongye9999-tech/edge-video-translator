@@ -1,0 +1,38 @@
+.vt-table-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.vt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.vt-table th,
+.vt-table td {
+  border: 1px solid var(--line);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.vt-table th {
+  background: #232833;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.vt-table tr.vt-ok td:first-child {
+  border-left: 3px solid var(--ok);
+}
+
+.vt-table tr.vt-bad td:first-child {
+  border-left: 3px solid var(--danger);
+}
+
+.vt-detail {
+  color: var(--muted);
+  max-width: 320px;
+  word-break: break-word;
+}
