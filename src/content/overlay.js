@@ -77,6 +77,9 @@
       container.appendChild(el);
       this.el = el;
       this.badgeEl = el.querySelector('.vt-badge');
+      this.badgeEl.addEventListener('click', function () {
+        document.dispatchEvent(new CustomEvent('vt:cmd', { detail: { cmd: 'reload' } }));
+      });
       this.origEl = el.querySelector('.vt-orig');
       this.transEl = el.querySelector('.vt-trans');
       return el;
