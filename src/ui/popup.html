@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="popup.css" />
+    <title>智译视频</title>
+  </head>
+  <body class="vt-popup">
+    <header class="vt-pop-head">
+      <img src="../icons/icon48.png" alt="" width="24" height="24" />
+      <div class="vt-pop-title">
+        <strong>智译视频</strong>
+        <span id="vt-video-title">正在检测视频…</span>
+      </div>
+    </header>
+
+    <div id="vt-status" class="vt-pop-status">—</div>
+
+    <div class="vt-pop-actions">
+      <button id="btn-start" class="btn primary">翻译此视频</button>
+      <button id="btn-panel" class="btn">字幕面板</button>
+      <button id="btn-mode" class="btn">双语</button>
+      <button id="btn-export" class="btn">导出 SRT</button>
+    </div>
+
+    <div class="vt-pop-row">
+      <label for="vt-lang">目标语言</label>
+      <select id="vt-lang"></select>
+    </div>
+
+    <div class="vt-pop-progress">
+      <div class="vt-bar"><i id="vt-bar-fill"></i></div>
+      <span id="vt-progress-text"></span>
+    </div>
+
+    <footer class="vt-pop-foot">
+      <button id="btn-settings" class="btn ghost">设置</button>
+      <span id="vt-key-hint"></span>
+    </footer>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
