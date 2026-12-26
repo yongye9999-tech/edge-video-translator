@@ -176,6 +176,12 @@ if (download) {
 }
 check('导出 SRT 成功', srt.includes('-->') && srt.includes('译文：'), (srt.match(/\n\d+\n/g) || []).length + ' 条字幕');
 
+check(
+  '签名字幕地址被原样请求（未追加 fmt 参数）',
+  counters.lastTimedtextUrl && !/[?&]fmt=/.test(counters.lastTimedtextUrl),
+  counters.lastTimedtextUrl || '(无请求)'
+);
+
 // 9. 页面无脚本错误
 check('页面无未捕获脚本错误', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 
