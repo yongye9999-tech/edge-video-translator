@@ -49,6 +49,21 @@
         }
       }
     },
+    videoId: function () {
+      try {
+        var v = new URLSearchParams(location.search).get('v');
+        if (v) return v;
+      } catch (e) {
+        // ignore
+      }
+      try {
+        var meta = document.querySelector('meta[itemprop="videoId"]');
+        if (meta && meta.content) return meta.content;
+      } catch (e) {
+        // ignore
+      }
+      return null;
+    },
     title: function () {
       var el =
         document.querySelector('h1.ytd-watch-metadata yt-formatted-string') ||
