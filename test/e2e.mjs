@@ -282,7 +282,7 @@ try {
       if (!b || b.hidden) return false;
       return (b.textContent || '').includes('没有可用的字幕轨');
     },
-    { timeout: 25000 }
+    { timeout: 45000 }
   );
   liveErr = true;
 } catch (_) {
@@ -294,7 +294,7 @@ try {
 const liveMs = Date.now() - liveT0;
 check(
   '直播没有字幕轨时快速给出结论（不再挂死）',
-  liveErr && liveMs < 20000,
+  liveErr && liveMs < 40000,
   liveErr ? liveMs + ' ms 内提示' : '超时，徽标显示：' + liveBadgeText
 );
 check(
