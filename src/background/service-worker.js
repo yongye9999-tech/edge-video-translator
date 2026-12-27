@@ -118,6 +118,58 @@ const PROBES = {
 
     return out;
   },
+  // 字幕按钮状态：判断这个视频/直播到底有没有可用字幕，
+  // 以及 CC 是否已经打开（直播的滚动字幕只有开着 CC 才会发请求）。
+  ccState: function () {
+    var out = {
+      present: false,
+      pressed: null,
+      label: '',
+      available: true,
+      disabled: false,
+      live: false,
+      hasTrackList: false,
+      trackCount: 0
+    };
+    try {
+      var btn = document.querySelector('.ytp-subtitles-button');
+      if (btn) {
+        out.present = true;
+        out.pressed = btn.getAttribute('aria-pressed');
+        out.label = (btn.getAttribute('aria-label') || btn.title || '').trim();
+        // 没有字幕轨时 YouTube 会把按钮标成「无法显示字幕 / Subtitles unavailable」
+        out.available = !/unavailable|无法显示字幕|不可用|暂无字幕/i.test(out.label);
+        out.disabled = btn.disabled === true || btn.hasAttribute('disabled');
+      }
+    } catch (e) {
+      out.error = e.message;
+    }
+    try {
+      var mp = document.getElementById('movie_player');
+      if (mp) {
+        try {
+          out.live = typeof mp.getLiveState === 'function' ? mp.getLiveState() === 'isLive' : false;
+        } catch (e2) {
+          // ignore
+        }
+        try {
+          var pr = typeof mp.getPlayerResponse === 'function' ? mp.getPlayerResponse() : null;
+          if (typeof pr === 'string') pr = JSON.parse(pr);
+          var list = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer;
+          out.hasTrackList = !!list;
+          out.trackCount = list && list.captionTracks ? list.captionTracks.length : 0;
+        } catch (e3) {
+          // ignore
+        }
+      }
+    } catch (e4) {
+      // ignore
+    }
+    if (!out.live) {
+      out.live = !!document.querySelector('.ytp-live-badge, ytd-live-badge-renderer');
+    }
+    return out;
+  },
   ytplayer: function () {
     var cfg = (window.ytplayer && window.ytplayer.config) || {};
     var args = cfg.args || {};
