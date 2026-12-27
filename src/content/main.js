@@ -2,6 +2,10 @@
 (function () {
   var VT = window.VT;
   var initialized = false;
+  var loadedVideoId = null; // 已加载完成的视频，同一个视频不重复加载
+  var inflightVideoId = null; // 正在加载中的视频
+  var loadSeq = 0; // 加载序号，避免旧的那一轮覆盖新一轮的状态
+  var navTimer = null;
 
   function setStatus(status, message) {
     VT.state.status = status;
@@ -71,8 +75,34 @@
     return null;
   }
 
+  // 一次导航里 yt-navigate-finish 与 yt-page-data-updated 会连着触发，
+  // 不做去重就会把同一个视频加载两次、翻译两遍，API 费用直接翻倍。
+  function scheduleLoad() {
+    if (navTimer) clearTimeout(navTimer);
+    navTimer = setTimeout(function () {
+      navTimer = null;
+      loadVideo();
+    }, 300);
+  }
+
   async function loadVideo(options) {
     var opts = options || {};
+    var vid = VT.player.videoId();
+    if (vid && !opts.force) {
+      if (vid === loadedVideoId) return; // 这个视频已经加载过
+      if (vid === inflightVideoId) return; // 这个视频正在加载中
+    }
+    var seq = ++loadSeq;
+    inflightVideoId = vid;
+    try {
+      await doLoad(opts);
+      if (seq === loadSeq) loadedVideoId = VT.state.videoId || vid;
+    } finally {
+      if (seq === loadSeq) inflightVideoId = null;
+    }
+  }
+
+  async function doLoad(opts) {
     resetState();
     setStatus('loading', '正在读取视频字幕…');
     var info = null;
@@ -109,13 +139,14 @@
       if (!opts.retried) {
         setStatus('loading', '字幕内容为空，正在重新获取…');
         await sleep(5000);
-        return loadVideo(Object.assign({}, opts, { retried: true }));
+        return doLoad(Object.assign({}, opts, { retried: true }));
       }
       setStatus('error', '字幕轨拿到了但内容为空，可能是 YouTube 尚未生成完成。点徽标重试或用语音识别兜底。');
       return;
     }
     VT.state.segments = segments;
     VT.state.total = segments.length;
+    loadedVideoId = VT.state.videoId;
     setStatus('ready', '已获取 ' + segments.length + ' 条字幕');
     if (VT.panel.el) VT.panel.render();
     if (VT.state.settings && VT.state.settings.target.autoTranslate) {
@@ -168,7 +199,7 @@
         startTranslation(true);
         break;
       case 'reload':
-        loadVideo({ noWait: false });
+        loadVideo({ noWait: false, force: true });
         break;
       case 'asr':
         startAsr();
@@ -304,7 +335,7 @@
     VT.state.mode = (VT.state.settings.subtitle && VT.state.settings.subtitle.mode) || 'bilingual';
     VT.overlay.applyStyle(VT.state.settings);
     VT.player.onNavigate(function () {
-      loadVideo();
+      scheduleLoad();
     });
     chrome.runtime.onMessage.addListener(onRuntimeMessage);
     document.addEventListener('vt:cmd', function (event) {
