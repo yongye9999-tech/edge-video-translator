@@ -15,6 +15,47 @@ const CJK = /[\u4e00-\u9fff]/;
 const LATIN_ALL = /[A-Za-z]/g;
 const CJK_ALL = /[\u4e00-\u9fff]/g;
 
+// 英文单词序列：用来识别「译文是不是把原文照抄了一遍」
+const WORD_RE = /[A-Za-z][A-Za-z'’-]*/g;
+
+/**
+ * 归一化数字写法。
+ * 字幕里同一个数字可能出现成不同的字符：Unicode 减号（− U+2212）、
+ * 全角数字与全角标点等等。不归一化就会把同一个数字当成两个不同的值，
+ * 例如原文「−0.94」与译文「-0.94」会被判成「数字丢失」。
+ */
+function normalizeNumeric(text) {
+  return String(text == null ? '' : text)
+    .replace(/[\u2212\u2013\u2014\u2015\uFF0D]/g, '-')
+    .replace(/[\uFF10-\uFF19]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0xfee0);
+    })
+    .replace(/\uFF0E/g, '.')
+    .replace(/\uFF0C/g, ',');
+}
+
+/** 取英文单词序列（已转小写）。 */
+function latinWords(text) {
+  return (String(text || '').match(WORD_RE) || []).map(function (w) {
+    return w.toLowerCase();
+  });
+}
+
+/** 最长公共连续词序列长度：用来识别「译文基本是原文照抄」。 */
+function longestSharedRun(a, b) {
+  var best = 0;
+  for (var i = 0; i < a.length; i++) {
+    for (var j = 0; j < b.length; j++) {
+      if (a[i] !== b[j]) continue;
+      var k = 0;
+      while (i + k < a.length && j + k < b.length && a[i + k] === b[j + k]) k++;
+      if (k > best) best = k;
+      if (best >= 6) return best;
+    }
+  }
+  return best;
+}
+
 // 英文单位 → 译文里可能出现的几种中文写法（任一命中即视为已译出）
 const UNIT_HINTS = {
   minutes: ['分钟', '分'],
@@ -245,8 +286,8 @@ function unitPresent(unit, target, lowerTarget) {
 
 export function checkSegment({ orig, trans, glossary, targetLang, numbersMustMatch = true }) {
   const issues = [];
-  const source = orig || '';
-  const target = (trans || '').trim();
+  const source = normalizeNumeric(orig || '');
+  const target = normalizeNumeric((trans || '').trim());
 
   if (!target) {
     issues.push({ type: 'empty', severity: 'high', detail: '译文为空' });
@@ -274,18 +315,42 @@ export function checkSegment({ orig, trans, glossary, targetLang, numbersMustMat
   const cjkCount = (target.match(CJK_ALL) || []).length;
   const latinCount = (target.match(LATIN_ALL) || []).length;
   const wantsChinese = (targetLang || '').startsWith('zh');
-  if (wantsChinese && LATIN.test(source) && cjkCount < 2 && latinCount > 3 && target.length > 6) {
-    issues.push({ type: 'untranslated', severity: 'high', detail: '译文疑似未翻译' });
+  if (wantsChinese && LATIN.test(source) && target.length > 6) {
+    // 旧规则只看「汉字少于 2 个 + 拉丁字母多于 3 个」，
+    // 于是 "MACD is −0.94." → "MACD 是 −0.94。" 这种专业缩写句被误判成未翻译
+    // （MACD 本身就是 4 个字母）。现在改成看「是不是把英文整段照抄了」。
+    const srcWords = latinWords(source);
+    const dstWords = latinWords(target);
+    const run = longestSharedRun(srcWords, dstWords);
+    const allLatin = cjkCount === 0 && latinCount >= 3;
+    const mostlyCopied = cjkCount <= 1 && run >= 6 && latinCount >= 8;
+    if (allLatin || mostlyCopied) {
+      issues.push({ type: 'untranslated', severity: 'high', detail: '译文疑似未翻译' });
+    }
   }
 
   const srcLen = source.trim().length;
   const dstLen = target.length;
-  if (srcLen > 12 && (dstLen < srcLen * 0.25 || dstLen > srcLen * 2.6)) {
-    issues.push({
-      type: 'length',
-      severity: 'medium',
-      detail: '译文长度比例异常（' + dstLen + '/' + srcLen + '）'
-    });
+  const srcWordCount = latinWords(source).length;
+  const dstCjk = (target.match(CJK_ALL) || []).length;
+  const cjkTarget = /^(zh|ja)/i.test(targetLang || '');
+  let lengthIssue = null;
+  if (cjkTarget && srcWordCount >= 4 && dstCjk >= srcWordCount * 0.5) {
+    // 英文→中文：中文长度 ≈ 英文词数 × 1.5。
+    // 用原始字符数比值非常不准——"That pullback is enough to take the fast average
+    // below the slow one." 只有 16 个中文字符，但 16/68 = 0.235，
+    // 会被 0.25 的阈值误判成「译文过短」。
+    const expected = Math.max(6, srcWordCount * 1.5);
+    if (dstCjk < expected * 0.45) {
+      lengthIssue = '译文长度偏短（' + dstCjk + '/' + Math.round(expected) + ' 汉字）';
+    } else if (dstCjk > expected * 2.8) {
+      lengthIssue = '译文长度偏长（' + dstCjk + '/' + Math.round(expected) + ' 汉字）';
+    }
+  } else if (srcLen > 12 && (dstLen < srcLen * 0.25 || dstLen > srcLen * 2.6)) {
+    lengthIssue = '译文长度比例异常（' + dstLen + '/' + srcLen + '）';
+  }
+  if (lengthIssue) {
+    issues.push({ type: 'length', severity: 'medium', detail: lengthIssue });
   }
 
   for (const g of glossary || []) {
