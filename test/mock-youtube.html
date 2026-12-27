@@ -15,6 +15,7 @@
 <body>
   <h1 id="title"><yt-formatted-string>Mock Lecture: Transformers 101</yt-formatted-string></h1>
   <div id="movie_player" class="html5-video-player">
+    <!--__LIVE__-->
     <div class="html5-video-container">
       <video id="video" src="/media/sample.mp4" playsinline preload="auto"></video>
     </div>
@@ -26,8 +27,12 @@
     // 模拟 YouTube 播放器：自行发起带 PoToken 的字幕请求（扩展需要复用它）
     (function () {
       var vid = new URLSearchParams(location.search).get('v') || 'TESTVID';
-      fetch('https://www.youtube.com/api/timedtext?v=' + vid + '&signature=SIGTEST&pot=POTTEST&fmt=json3', { credentials: 'include' })
-        .catch(function () {});
+      window.__VT_SCENARIO__ = '/*__SCENARIO__*/';
+      // live 场景模拟「这个直播没有字幕」：播放器根本不会发出字幕请求
+      if (window.__VT_SCENARIO__ !== 'live') {
+        fetch('https://www.youtube.com/api/timedtext?v=' + vid + '&signature=SIGTEST&pot=POTTEST&fmt=json3', { credentials: 'include' })
+          .catch(function () {});
+      }
     })();
     // 模拟真实 YouTube：一次导航里 yt-navigate-finish 与 yt-page-data-updated 会连着触发，
     // 扩展必须自己去重，否则同一个视频会被翻译两遍（API 费用翻倍）。
