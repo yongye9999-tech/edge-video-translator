@@ -147,10 +147,10 @@
       if (!segs || !segs.length) return;
 
       if (VT.player.isAdShowing()) {
-        el.style.opacity = '0';
+        el.classList.add('vt-hidden');
         return;
       }
-      el.style.opacity = '1';
+      el.classList.remove('vt-hidden');
 
       // 二分查找当前字幕
       var lo = 0;
