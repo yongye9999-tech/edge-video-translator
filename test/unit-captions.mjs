@@ -30,6 +30,45 @@ function check(name, ok, detail) {
   check('合并后时间轴覆盖全程', segs[0] && segs[0].start === 0 && segs[0].end === 6, segs[0] ? segs[0].start + '-' + segs[0].end : '');
 }
 
+/* 2b. 长碎片没有句末标点时，也要一直合并到成句为止（Shorts 实测场景） */
+{
+  const segs = normalizeSegments([
+    { start: 0, end: 2.5, text: 'This student had previously reported bullying to the principal, but he never' },
+    { start: 3, end: 5, text: 'took action to address it. At the graduation ceremony, when it was time to' },
+    { start: 5.5, end: 7.5, text: 'receive her diploma, she refused to shake the principal hand and walked' },
+    { start: 8, end: 10, text: 'right past him. Even when the principal reached out to shake her hand, she' },
+    { start: 10.5, end: 12, text: 'simply took her diploma and walked away.' }
+  ]);
+  const text = segs.map((s) => s.text).join(' | ');
+  check(
+    '长碎片（结尾无标点）会先合并成整段',
+    segs.length < 5 && segs.every((s) => s.text.length > 30),
+    segs.length + ' 条：' + text
+  );
+  check(
+    '拆句后每条都有内容且时间不倒退',
+    segs.length > 0 &&
+      segs.every((s) => s.text.length > 0) &&
+      segs.every((s, i) => i === 0 || s.start >= segs[i - 1].start) &&
+      segs.every((s) => s.end > s.start),
+    segs.map((s) => s.start + '-' + s.end).join(',')
+  );
+}
+
+/* 2c. 一条字幕里夹着两个完整句子时，应拆成两句 */
+{
+  const segs = normalizeSegments([
+    { start: 0, end: 4, text: 'The first part explains the setup. The second part covers the result.' },
+    { start: 4, end: 8, text: 'A third sentence starts here. And a fourth one closes it.' }
+  ]);
+  const ENDS = /[.!?。！？…]["')\]]*\s*$/;
+  check(
+    '一条里夹两个完整句子会拆成两句',
+    segs.length === 4 && segs.every((s) => ENDS.test(s.text)),
+    segs.length + ' 条：' + segs.map((s) => s.text).join(' | ')
+  );
+}
+
 /* 3. 已成句的片段不合并 */
 {
   const segs = normalizeSegments([
