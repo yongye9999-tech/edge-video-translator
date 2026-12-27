@@ -24,12 +24,16 @@ const CAPTIONS = [
   { tStartMs: 27000, dDurationMs: 3000, text: 'Next time we will benchmark attention against convolutional models.' }
 ];
 
-function json3() {
+function json3(videoId) {
+  // SLOWVID 加个标记并多给几段，用来验证「切换视频后旧任务会被取消」
+  const slow = videoId === 'SLOWVID';
+  const prefix = slow ? '[SLOWVID] ' : '';
+  const rows = slow ? CAPTIONS.concat(CAPTIONS, CAPTIONS, CAPTIONS) : CAPTIONS;
   return JSON.stringify({
-    events: CAPTIONS.map((c) => ({
-      tStartMs: c.tStartMs,
+    events: rows.map((c, i) => ({
+      tStartMs: c.tStartMs + (slow ? i * 1000 : 0),
       dDurationMs: c.dDurationMs,
-      segs: [{ utf8: c.text }]
+      segs: [{ utf8: prefix + c.text }]
     }))
   });
 }
@@ -69,9 +73,11 @@ async function handleChat(req, res) {
   }
   chatRequests.push({ system, user, model: body.model });
   // 加一点延迟，模拟真实模型接口的耗时：
-  // 这样「重复启动」会在第一个任务还没结束时发生，才能验证去重是否生效
+  // 这样「重复启动」会在第一个任务还没结束时发生，才能验证去重是否生效。
+  // SLOWVID 的请求再慢一些，用来验证「切换视频后旧任务会被取消」。
+  const slow = JSON.stringify(user).indexOf('[SLOWVID]') !== -1;
   await new Promise(function (r) {
-    setTimeout(r, 150);
+    setTimeout(r, slow ? 2000 : 150);
   });
 
   let items = [];
@@ -172,7 +178,7 @@ function serveStatic(req, res) {
       }
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(json3());
+    res.end(json3(url.searchParams.get('v') || ''));
     return;
   }
   if (url.pathname === '/media/sample.mp4') {
