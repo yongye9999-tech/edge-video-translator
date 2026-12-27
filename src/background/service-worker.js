@@ -402,15 +402,7 @@ async function runJob(job, tabId) {
     onBatch: async function (items, done, total) {
       setStatus(tabId, { status: 'translating', done: done, total: total });
       await pushToTab(tabId, { type: 'vt:segments', videoId: job.videoId, items: items, done: done, total: total });
-      if (settings.cache && settings.cache.enabled) {
-        await cache.put(cache.cacheKey(job.videoId, job.targetLang, settings.provider.translateModel), {
-          videoId: job.videoId,
-          title: job.title,
-          targetLang: job.targetLang,
-          segments: await cachePayload(job),
-          updatedAt: Date.now()
-        });
-      }
+      // 缓存只在整篇翻译完成后统一写入（见 runJob 末尾），避免半成品缓存
     },
     onIssues: async function (issues) {
       const list = Array.from(issues.entries()).map(function (e) {
@@ -423,6 +415,20 @@ async function runJob(job, tabId) {
       await pushToTab(tabId, { type: 'vt:status', videoId: job.videoId, status: 'warn', message: text });
     }
   });
+
+  // 只有翻译完整后才写缓存，并校验条目数，避免旧版本留下的半成品缓存
+  if (settings.cache && settings.cache.enabled) {
+    const payload = await cachePayload(job);
+    if (payload.length >= Math.max(1, Math.floor(job.segments.length * 0.9))) {
+      await cache.put(cache.cacheKey(job.videoId, job.targetLang, settings.provider.translateModel), {
+        videoId: job.videoId,
+        title: job.title,
+        targetLang: job.targetLang,
+        segments: payload,
+        updatedAt: Date.now()
+      });
+    }
+  }
 
   setStatus(tabId, { status: 'done', done: result.done, total: result.total, videoId: job.videoId });
   await pushToTab(tabId, {
@@ -443,8 +449,16 @@ async function startTranslation(payload, tabId) {
 
   if (settings.cache && settings.cache.enabled && !payload.force) {
     const hit = await cache.get(key);
-    if (hit && hit.segments && hit.segments.length) {
+    const expected = (payload.segments || []).length;
+    const ratio = hit && hit.segments ? hit.segments.length / Math.max(1, expected) : 0;
+    // 缓存不完整（多半是旧版本留下的半成品）时直接重新翻译
+    if (hit && hit.segments && hit.segments.length && ratio >= 0.9) {
       setStatus(tabId, { status: 'done', done: hit.segments.length, total: hit.segments.length, videoId: payload.videoId, cached: true });
+      await pushToTab(tabId, {
+        type: 'vt:segments-original',
+        videoId: payload.videoId,
+        items: payload.segments || []
+      });
       await pushToTab(tabId, {
         type: 'vt:segments',
         videoId: payload.videoId,
