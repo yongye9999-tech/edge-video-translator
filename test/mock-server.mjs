@@ -68,6 +68,11 @@ async function handleChat(req, res) {
     user = {};
   }
   chatRequests.push({ system, user, model: body.model });
+  // 加一点延迟，模拟真实模型接口的耗时：
+  // 这样「重复启动」会在第一个任务还没结束时发生，才能验证去重是否生效
+  await new Promise(function (r) {
+    setTimeout(r, 150);
+  });
 
   let items = [];
   if (system.includes('字幕修正助手')) {
