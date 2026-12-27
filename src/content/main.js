@@ -116,20 +116,22 @@
   // 否则用户只能对着「读取字幕中…」干等好几分钟。
   async function loadLive(info) {
     var cc = (info.diag && info.diag.cc) || null;
-    if (cc && cc.present && cc.available === false) {
-      setStatus('error', '该直播没有可用的字幕轨（YouTube 播放器显示「无法显示字幕」），无法翻译。可改用「语音识别兜底」。');
-      return [];
-    }
     var ccOn = !!(cc && cc.pressed === 'true');
+    var unavailable = !!(cc && cc.present && cc.available === false);
     setStatus('loading', ccOn ? '正在读取直播字幕…' : '正在等待直播字幕请求（需先在播放器里打开 CC）…');
+    // 「无法显示字幕」只是提示，不能直接当结论：
+    // 直播的滚动字幕本来就常常不在轨列表里，
+    // 所以先真的去找那条带 PoToken 的请求，找不到再下结论。
     var segments = await VT.captions.loadFromPlayer({
       bailIfNoUrl: true,
-      noUrlGraceMs: ccOn ? 90000 : 25000,
+      noUrlGraceMs: unavailable ? 20000 : 30000,
       deadlineMs: 90000
     });
     if (segments.length) return segments;
     var stats = VT.captions.stats || {};
-    if (!ccOn) {
+    if (unavailable) {
+      setStatus('error', '该直播没有可用的字幕轨（YouTube 播放器显示「无法显示字幕」）。可改用「语音识别兜底」。');
+    } else if (!ccOn) {
       setStatus('error', '没检测到直播字幕请求。请在播放器右下角点开字幕按钮（CC），等字幕出现后再点右上角徽标重试。');
     } else if (stats.sawUrl) {
       setStatus('error', '已打开 CC 但字幕响应为空，直播字幕可能还在生成。稍等片刻点右上角徽标重试。');
@@ -155,7 +157,7 @@
 
     var segments = [];
     var track = info.chosen;
-    var live = VT.player.isLive();
+    var live = VT.player.isLive() || !!(info.diag && info.diag.isLive);
 
     if (track) {
       VT.state.sourceLang = track.languageCode;
