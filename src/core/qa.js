@@ -114,12 +114,26 @@ const UNIT_HINTS = {
   mm: ['毫米', 'mm'],
   inches: ['英寸'],
   inch: ['英寸'],
-  pounds: ['磅'],
-  pound: ['磅'],
+  pounds: ['磅', '英镑'],
+  pound: ['磅', '英镑'],
+  litres: ['升'],
+  litre: ['升'],
+  liters: ['升'],
+  liter: ['升'],
+  gallons: ['加仑'],
+  gallon: ['加仑'],
+  miles: ['英里'],
+  mile: ['英里'],
+  tons: ['吨'],
+  tonne: ['吨'],
+  tonnes: ['吨'],
+  euro: ['欧元'],
+  euros: ['欧元'],
+  yen: ['日元'],
   lb: ['磅'],
   degrees: ['度'],
   degree: ['度'],
-  times: ['倍'],
+  times: ['倍', '乘以', '乘'],
   percent: ['百分之', '%'],
   percentage: ['百分之', '%']
 };
@@ -151,6 +165,14 @@ const UNIT_WORDS = [
   'meters?',
   'inches',
   'pounds',
+  'litres?',
+  'liters?',
+  'gallons?',
+  'miles',
+  'tons',
+  'tonnes?',
+  'euros?',
+  'yen',
   'degrees?',
   'times?',
   'dollars?',
@@ -210,6 +232,12 @@ const CN_UNIT = { 十: 10, 拾: 10, 百: 100, 佰: 100, 千: 1000, 仟: 1000 };
 const CN_BIG = { 万: 10000, 萬: 10000, 亿: 100000000 };
 const CN_NUM_RE = /[〇零一壹二两贰三叁四肆五伍六陆七柒八捌九玖十拾百佰千仟万萬亿]+/g;
 
+// 「5万」「3亿」「2千」这类「数字 + 中文单位」。
+// 原文写 50,000、译文写「5万」时，必须认成同一个数字，
+// 否则会被判成「数字 50000 未出现在译文中」。
+const MIXED_CN_RE = /(\d+(?:[.,]\d+)?)\s*([万萬亿億千])/g;
+const MIXED_CN_UNIT = { '万': 10000, '萬': 10000, '亿': 100000000, '億': 100000000, '千': 1000 };
+
 function chineseNumber(text) {
   let total = 0;
   let section = 0;
@@ -262,9 +290,30 @@ export function extractNumbers(text) {
     }
   }
 
+  // 「数字 + 中文单位」优先，命中范围不再按纯中文数字解析
+  const mixed = [];
+  MIXED_CN_RE.lastIndex = 0;
+  let mm;
+  while ((mm = MIXED_CN_RE.exec(src))) {
+    const base = Number(mm[1].replace(/,/g, ''));
+    const factor = MIXED_CN_UNIT[mm[2]] || 1;
+    if (base > 0 && isFinite(base)) {
+      nums.add(String(Math.round(base * factor)));
+      mixed.push([mm.index, mm.index + mm[0].length]);
+    }
+  }
+
   CN_NUM_RE.lastIndex = 0;
   let cm;
   while ((cm = CN_NUM_RE.exec(src))) {
+    let covered = false;
+    for (let i = 0; i < mixed.length; i++) {
+      if (cm.index >= mixed[i][0] && cm.index < mixed[i][1]) {
+        covered = true;
+        break;
+      }
+    }
+    if (covered) continue;
     const value = chineseNumber(cm[0]);
     if (value) nums.add(value);
   }
@@ -298,10 +347,29 @@ export function checkSegment({ orig, trans, glossary, targetLang, numbersMustMat
     const src = extractNumbers(source);
     const dst = extractNumbers(target);
     const lowerTarget = target.toLowerCase();
-    // 数字必须逐个对上（译文写成中文数字也算对上）
-    for (const n of src.nums) {
-      if (!dst.nums.has(n)) {
-        issues.push({ type: 'number', severity: 'high', detail: '数字 ' + n + ' 未出现在译文中' });
+    // 数字必须逐个对上（译文写成中文数字、写成「5万」也算对上）。
+    // ASR 字幕常把「10-12」写成「1012」，译文写成「10 到 12」，
+    // 只要把一边的数字按顺序拼起来等于另一边的数字，就当成同一个数。
+    const srcList = [...src.nums];
+    const dstList = [...dst.nums];
+    const srcJoined = srcList.join('');
+    const dstJoined = dstList.join('');
+    const missing = srcList.filter(function (n) {
+      return !dst.nums.has(n);
+    });
+    if (missing.length) {
+      const srcMulti = srcList.length >= 2;
+      const dstMulti = dstList.length >= 2;
+      // 「10-12」被写成「1012」这类情况：把一边的数字按顺序拼起来，
+      // 正好等于另一边的那个数字，就当成同一个数。
+      const sameByJoin =
+        (srcMulti && dstMulti && srcJoined === dstJoined) ||
+        (dstMulti && srcList.length === 1 && dstJoined === srcList[0]) ||
+        (srcMulti && dstList.length === 1 && srcJoined === dstList[0]);
+      if (!sameByJoin) {
+        for (const n of missing) {
+          issues.push({ type: 'number', severity: 'high', detail: '数字 ' + n + ' 未出现在译文中' });
+        }
       }
     }
     // 单位做宽松校验：原文写法或常见中文写法出现即可
@@ -319,19 +387,32 @@ export function checkSegment({ orig, trans, glossary, targetLang, numbersMustMat
     // 旧规则只看「汉字少于 2 个 + 拉丁字母多于 3 个」，
     // 于是 "MACD is −0.94." → "MACD 是 −0.94。" 这种专业缩写句被误判成未翻译
     // （MACD 本身就是 4 个字母）。现在改成看「是不是把英文整段照抄了」。
-    const srcWords = latinWords(source);
+    const rawWords = String(source).match(WORD_RE) || [];
+    const srcWords = rawWords.map(function (w) {
+      return w.toLowerCase();
+    });
     const dstWords = latinWords(target);
     const run = longestSharedRun(srcWords, dstWords);
+    // 原文得是「有实词的句子」才谈得上没翻译：
+    // 整行唱词、人名缩写、数学符号（x1、x2）、说话人姓名（"GILBERT STRANG:"）
+    // 本来就没有可译的内容，不该被判成未翻译。
+    const plainWords = rawWords.filter(function (w) {
+      return /[a-z]/.test(w) && /[A-Za-z]{3,}/.test(w);
+    }).length;
     const allLatin = cjkCount === 0 && latinCount >= 3;
     const mostlyCopied = cjkCount <= 1 && run >= 6 && latinCount >= 8;
-    if (allLatin || mostlyCopied) {
+    if (plainWords >= 2 && (allLatin || mostlyCopied)) {
       issues.push({ type: 'untranslated', severity: 'high', detail: '译文疑似未翻译' });
     }
   }
 
   const srcLen = source.trim().length;
   const dstLen = target.length;
-  const srcWordCount = latinWords(source).length;
+  // 全大写的词多半是人名/缩写（GILBERT STRANG、MACD），
+  // 一两个字母的词（An、a、is）也基本不承载内容，都不参与长度估算。
+  const srcWordCount = (String(source).match(WORD_RE) || []).filter(function (w) {
+    return /[a-z]/.test(w) && /[A-Za-z]{3,}/.test(w);
+  }).length;
   const dstCjk = (target.match(CJK_ALL) || []).length;
   const cjkTarget = /^(zh|ja)/i.test(targetLang || '');
   let lengthIssue = null;
@@ -340,7 +421,7 @@ export function checkSegment({ orig, trans, glossary, targetLang, numbersMustMat
     // 用原始字符数比值非常不准——"That pullback is enough to take the fast average
     // below the slow one." 只有 16 个中文字符，但 16/68 = 0.235，
     // 会被 0.25 的阈值误判成「译文过短」。
-    const expected = Math.max(6, srcWordCount * 1.5);
+    const expected = Math.max(4, srcWordCount * 1.5);
     if (dstCjk < expected * 0.45) {
       lengthIssue = '译文长度偏短（' + dstCjk + '/' + Math.round(expected) + ' 汉字）';
     } else if (dstCjk > expected * 2.8) {
