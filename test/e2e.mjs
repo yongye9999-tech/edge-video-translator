@@ -219,6 +219,25 @@ check('回退路径同样完成翻译', chatRequests.length - requestsBefore2 > 
 await page2.screenshot({ path: path.join(SHOTS, 'youtube-innertube-fallback.png') });
 await page2.close();
 
+// 12. 冷启动：字幕接口先返回空体，退避重试后仍能取到字幕
+const page3 = await context.newPage();
+await page3.goto('https://www.youtube.com/watch?v=LATEVID', { waitUntil: 'domcontentloaded' });
+let lateOk = true;
+try {
+  await page3.waitForFunction(
+    () => (document.querySelector('#vt-overlay .vt-badge')?.textContent || '').includes('已就绪'),
+    { timeout: 45000 }
+  );
+} catch (_) {
+  lateOk = false;
+}
+check(
+  '字幕接口先返回空体时，退避重试后仍能取到字幕',
+  lateOk && (counters.lateEmpty || 0) >= 2,
+  '空体 ' + (counters.lateEmpty || 0) + ' 次，第 ' + (counters.lateTotal || 0) + ' 次拿到内容'
+);
+await page3.close();
+
 await page.screenshot({ path: path.join(SHOTS, 'youtube-bilingual.png') });
 await page.evaluate(() => document.dispatchEvent(new CustomEvent('vt:cmd', { detail: { cmd: 'mode:translated' } })));
 await page.waitForTimeout(400);
