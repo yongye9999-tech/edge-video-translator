@@ -43,7 +43,9 @@
     // （自动字幕还没就绪 / pot 尚未生效），稍后重试同一地址即可拿到完整内容，
     // 所以这里对空体做退避重试；仍不行再让播放器重新签一条新地址。
     loadFromPlayer: async function () {
-      var deadline = Date.now() + 25000;
+      // 直播的字幕是滚动生成的，请求会晚十几秒才出现，预算放宽一些
+      var live = VT.player.isLive();
+      var deadline = Date.now() + (live ? 90000 : 25000);
       var refreshed = false;
       var dead = {};
       var round = 0;
@@ -73,7 +75,8 @@
           dead[url] = true;
         }
         // 仍是空的：让播放器重新签一条地址（pot 可能已失效），之后按退避重试
-        if (!refreshed) {
+        // 直播页的字幕按钮不吃合成点击，点了也没用，跳过
+        if (!refreshed && !live) {
           refreshed = true;
           await VT.util.send({ type: 'vt:caption:player-urls', mode: 'refresh' });
           await sleep(1500);
