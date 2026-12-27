@@ -1,6 +1,6 @@
 {
   "name": "edge-video-translator",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "智译视频 · 面向 YouTube 学习视频的高精度字幕翻译扩展（Manifest V3）",
   "license": "MIT",
   "private": true,
@@ -10,7 +10,7 @@
     "icons": "python3 scripts/make-icons.py",
     "fixtures": "bash test/make-fixtures.sh",
     "package": "python3 scripts/package.py",
-    "test": "node test/unit-captions.mjs && node test/e2e.mjs",
+    "test": "node test/unit-captions.mjs && node test/unit-qa.mjs && node test/e2e.mjs",
     "check": "bash test/syntax-check.sh"
   }
 }
