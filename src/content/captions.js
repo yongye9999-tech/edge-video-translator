@@ -25,6 +25,19 @@
     return rebuilt;
   }
 
+  // 过滤掉不属于当前视频的字幕地址。
+  // 页面上经常同时出现广告视频、预加载视频的字幕请求，
+  // 抓错会把别的视频的字幕当成当前视频的字幕翻译出来。
+  function filterByVideo(urls, videoId) {
+    if (!videoId) return urls;
+    var own = [];
+    for (var i = 0; i < urls.length; i++) {
+      var m = urls[i].match(/[?&]v=([^&]+)/);
+      if (!m || m[1] === videoId) own.push(urls[i]);
+    }
+    return own;
+  }
+
   // 排序：优先原始轨（无 tlang）、优先带 fmt=json3
   function sortPlayerUrls(urls) {
     return urls.slice().sort(function (a, b) {
@@ -60,11 +73,15 @@
       while (Date.now() < deadline) {
         round += 1;
         var info = await VT.util.send({ type: 'vt:caption:player-urls', mode: 'collect' });
-        var urls = sortPlayerUrls((info && info.urls) || []);
+        var rawUrls = (info && info.urls) || [];
+        var urls = sortPlayerUrls(filterByVideo(rawUrls, VT.player.videoId()));
         if (urls.length) {
           sawUrl = true;
           stats.sawUrl = true;
           noUrlSince = Date.now();
+        } else if (rawUrls.length && round === 1) {
+          // 页面上只有别的视频（广告/预加载）的字幕请求，记下来便于排查
+          stats.otherVideoUrls = rawUrls.slice(0, 3);
         }
         // 最新的地址优先（pot 越新越可能已生效）；其余地址只在前两轮补充尝试
         var candidates = [];
