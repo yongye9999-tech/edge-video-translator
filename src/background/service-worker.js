@@ -172,8 +172,8 @@ async function runProbe(tabId, probe) {
 // ---- MAIN world：复用播放器自己发出的（带 PoToken 的）字幕请求 ----
 // YouTube 现在的 timedtext 必须携带 PoToken(pot)，否则返回 200 + 空 body；
 // 且任何参数增删都会破坏签名，所以只能原封不动复用播放器请求过的那个 URL。
-async function mainWorldCollectCaptionUrls(tabId, trigger) {
-  const func = function (shouldTrigger) {
+async function mainWorldCollectCaptionUrls(tabId, mode) {
+  const func = function (m) {
     function collect() {
       var out = [];
       try {
@@ -191,7 +191,22 @@ async function mainWorldCollectCaptionUrls(tabId, trigger) {
       var btn = document.querySelector('.ytp-subtitles-button');
       if (btn) {
         result.ccState = btn.getAttribute('aria-pressed');
-        if (shouldTrigger && !result.urls.length) {
+        var wasOn = result.ccState === 'true';
+        if (m === 'refresh') {
+          // 关掉再打开，逼播放器用新签名重新发起一条带 pot 的请求。
+          // 原本就是关闭状态时只需打开一次；两种情况结束后字幕都保持开启。
+          btn.click();
+          if (wasOn) {
+            setTimeout(function () {
+              try {
+                btn.click();
+              } catch (err) {
+                // ignore
+              }
+            }, 900);
+          }
+          result.triggered = true;
+        } else if (m === 'ensure' && !result.urls.length) {
           btn.click();
           result.triggered = true;
         }
@@ -199,13 +214,14 @@ async function mainWorldCollectCaptionUrls(tabId, trigger) {
     } catch (err) {
       // ignore
     }
+    result.urls = collect();
     return result;
   };
   const results = await chrome.scripting.executeScript({
     target: { tabId: tabId },
     world: 'MAIN',
     func: func,
-    args: [!!trigger]
+    args: [mode || 'collect']
   });
   return results && results[0] ? results[0].result : { urls: [], triggered: false };
 }
@@ -661,7 +677,9 @@ async function handle(msg, tabId, sender) {
     }
 
     case 'vt:caption:player-urls':
-      return ok(await mainWorldCollectCaptionUrls(tabId, msg.trigger));
+      return ok(
+        await mainWorldCollectCaptionUrls(tabId, msg.mode || (msg.trigger ? 'ensure' : 'collect'))
+      );
 
     case 'vt:caption:fetch': {
       const res = await mainWorldFetchCaption(tabId, msg.url);
