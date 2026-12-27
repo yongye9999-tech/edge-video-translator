@@ -105,6 +105,12 @@
 
     var segments = await VT.captions.load(track, VT.state.videoId);
     if (!segments.length) {
+      // 冷启动时 YouTube 可能先返回空体，自动再试一次
+      if (!opts.retried) {
+        setStatus('loading', '字幕内容为空，正在重新获取…');
+        await sleep(5000);
+        return loadVideo(Object.assign({}, opts, { retried: true }));
+      }
       setStatus('error', '字幕轨拿到了但内容为空，可能是 YouTube 尚未生成完成。点徽标重试或用语音识别兜底。');
       return;
     }
