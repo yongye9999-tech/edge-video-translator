@@ -26,6 +26,10 @@
   display: none;
 }
 
+.vt-overlay.vt-hidden {
+  opacity: 0 !important;
+}
+
 .vt-orig {
   font-size: calc(var(--vt-font, 22px) * 0.76 * var(--vt-scale, 1));
   line-height: 1.35;
