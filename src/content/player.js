@@ -57,6 +57,13 @@
         // ignore
       }
       try {
+        // /shorts/<id>、/live/<id>、/embed/<id> 的视频 ID 在路径里，没有 ?v=
+        var m = location.pathname.match(/^\/(?:shorts|live|embed|v)\/([^/?]+)/);
+        if (m && m[1]) return m[1];
+      } catch (e) {
+        // ignore
+      }
+      try {
         var meta = document.querySelector('meta[itemprop="videoId"]');
         if (meta && meta.content) return meta.content;
       } catch (e) {
