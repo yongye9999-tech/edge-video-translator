@@ -137,6 +137,8 @@ export async function translateJob(job, hooks = {}) {
   const issues = new Map();
 
   for (const batch of batches) {
+    // 用户切走视频时会取消当前任务，避免继续消耗额度
+    if (job.cancelled) break;
     if (batch.every((s) => job.translations.has(s.id))) {
       done += batch.length;
       continue;
@@ -162,6 +164,9 @@ export async function translateJob(job, hooks = {}) {
     for (const item of items) {
       if (job.segments.some((s) => s.id === item.id)) job.translations.set(item.id, item.text);
     }
+
+    // 已取消就不再做校订与修复
+    if (job.cancelled) break;
 
     // 二次校订
     if (twoPass && items.length) {
