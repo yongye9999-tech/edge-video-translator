@@ -268,6 +268,42 @@ check(
 );
 await page4.close();
 
+// 14. 直播页没有字幕轨时必须快速给出结论，而不是一直挂在「读取字幕中…」
+const page5 = await context.newPage();
+const requestsBefore3 = chatRequests.length;
+const liveT0 = Date.now();
+await page5.goto('https://www.youtube.com/watch?v=LIVEVID&scenario=live', { waitUntil: 'domcontentloaded' });
+let liveErr = false;
+let liveBadgeText = '';
+try {
+  await page5.waitForFunction(
+    () => {
+      const b = document.querySelector('#vt-overlay .vt-badge');
+      if (!b || b.hidden) return false;
+      return (b.textContent || '').includes('没有可用的字幕轨');
+    },
+    { timeout: 25000 }
+  );
+  liveErr = true;
+} catch (_) {
+  liveBadgeText = await page5.evaluate(() => {
+    const b = document.querySelector('#vt-overlay .vt-badge');
+    return b ? b.textContent || '(空)' : '(无徽标)';
+  });
+}
+const liveMs = Date.now() - liveT0;
+check(
+  '直播没有字幕轨时快速给出结论（不再挂死）',
+  liveErr && liveMs < 20000,
+  liveErr ? liveMs + ' ms 内提示' : '超时，徽标显示：' + liveBadgeText
+);
+check(
+  '直播无字幕时不会调用翻译接口（不烧额度）',
+  chatRequests.length === requestsBefore3,
+  '新增请求 ' + (chatRequests.length - requestsBefore3) + ' 条'
+);
+await page5.close();
+
 await page.screenshot({ path: path.join(SHOTS, 'youtube-bilingual.png') });
 await page.evaluate(() => document.dispatchEvent(new CustomEvent('vt:cmd', { detail: { cmd: 'mode:translated' } })));
 await page.waitForTimeout(400);
