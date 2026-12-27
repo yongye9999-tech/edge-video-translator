@@ -49,6 +49,18 @@
         }
       }
     },
+    isLive: function () {
+      try {
+        var mp = document.getElementById('movie_player');
+        if (mp && mp.classList.contains('ytp-live')) return true;
+        if (document.querySelector('.ytp-live-badge, ytd-live-badge-renderer')) return true;
+        var badge = document.querySelector('#vt-live-badge, .ytp-title-live');
+        if (badge) return true;
+      } catch (e) {
+        // ignore
+      }
+      return false;
+    },
     videoId: function () {
       try {
         var v = new URLSearchParams(location.search).get('v');
