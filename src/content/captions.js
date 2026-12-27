@@ -38,26 +38,47 @@
   }
 
   VT.captions = {
-    // 复用播放器的字幕请求：抓取 → 解析
+    // 复用播放器的字幕请求：抓取 → 解析。
+    // 实测 YouTube 冷启动时，同一条带 pot 的地址可能先返回 200 + 空 body
+    // （自动字幕还没就绪 / pot 尚未生效），稍后重试同一地址即可拿到完整内容，
+    // 所以这里对空体做退避重试；仍不行再让播放器重新签一条新地址。
     loadFromPlayer: async function () {
-      for (var round = 0; round < 3; round++) {
-        var info = await VT.util.send({ type: 'vt:caption:player-urls', trigger: round === 0 });
+      var deadline = Date.now() + 25000;
+      var refreshed = false;
+      var dead = {};
+      var round = 0;
+
+      while (Date.now() < deadline) {
+        round += 1;
+        var info = await VT.util.send({ type: 'vt:caption:player-urls', mode: 'collect' });
         var urls = sortPlayerUrls((info && info.urls) || []);
-        if (urls.length) {
-          for (var i = 0; i < urls.length; i++) {
-            var res = await VT.util.send({ type: 'vt:caption:fetch', url: urls[i] });
-            var text = res && res.text ? String(res.text) : '';
-            if (!text || text.trim().charAt(0) !== '{') continue;
+        // 最新的地址优先（pot 越新越可能已生效）；其余地址只在前两轮补充尝试
+        var candidates = [];
+        if (urls.length) candidates.push(urls[urls.length - 1]);
+        if (round <= 2) {
+          for (var i = urls.length - 1; i >= 0 && candidates.length < 2; i--) {
+            if (!dead[urls[i]] && candidates.indexOf(urls[i]) === -1) candidates.push(urls[i]);
+          }
+        }
+        for (var j = 0; j < candidates.length; j++) {
+          var url = candidates[j];
+          var res = await VT.util.send({ type: 'vt:caption:fetch', url: url });
+          var text = res && res.text ? String(res.text) : '';
+          if (text && text.trim().charAt(0) === '{') {
             var parsed = await VT.util.send({ type: 'vt:caption:parse-raw', text: text });
             if (parsed && parsed.segments && parsed.segments.length) {
               return parsed.segments;
             }
           }
+          dead[url] = true;
         }
-        // pot 可能已失效：关掉再打开字幕，重新生成一个带 pot 的请求
-        if (round < 2) {
-          await VT.util.send({ type: 'vt:caption:player-urls', trigger: true });
+        // 仍是空的：让播放器重新签一条地址（pot 可能已失效），之后按退避重试
+        if (!refreshed) {
+          refreshed = true;
+          await VT.util.send({ type: 'vt:caption:player-urls', mode: 'refresh' });
           await sleep(1500);
+        } else {
+          await sleep(2500);
         }
       }
       return [];
