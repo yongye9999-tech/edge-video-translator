@@ -231,16 +231,22 @@ async function mainWorldCollectCaptionUrls(tabId, mode) {
 }
 
 async function mainWorldFetchCaption(tabId, url) {
-  const func = function (target) {
-    return fetch(target, { credentials: 'include' })
-      .then(function (r) {
-        return r.text().then(function (t) {
-          return { status: r.status, text: t };
-        });
-      })
-      .catch(function (err) {
-        return { status: 0, text: '', error: String(err && err.message) };
-      });
+  // 必须带超时：直播字幕是长连接，服务端可能一直不结束响应，
+  // 没有超时的话整个扩展会永久卡住。
+  const func = async function (target) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(function () {
+      ctrl.abort();
+    }, 15000);
+    try {
+      const res = await fetch(target, { credentials: 'include', signal: ctrl.signal });
+      const text = await res.text();
+      return { status: res.status, text: text };
+    } catch (err) {
+      return { status: 0, text: '', error: String(err && err.message) };
+    } finally {
+      clearTimeout(timer);
+    }
   };
   const results = await chrome.scripting.executeScript({
     target: { tabId: tabId },
@@ -249,6 +255,19 @@ async function mainWorldFetchCaption(tabId, url) {
     args: [url]
   });
   return results && results[0] ? results[0].result : { status: 0, text: '', error: '无响应' };
+}
+
+// 带超时的 fetch：任何取轨请求都不允许无限期挂住
+function fetchWithTimeout(url, options, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(function () {
+    ctrl.abort();
+  }, timeoutMs || 10000);
+  const opts = Object.assign({}, options || {});
+  opts.signal = ctrl.signal;
+  return fetch(url, opts).finally(function () {
+    clearTimeout(timer);
+  });
 }
 
 // ---- 字幕轨：innertube 官方接口（自动字幕最可靠的来源）----
@@ -276,11 +295,15 @@ async function innertubeTracks(videoId) {
           contentCheckOk: true,
           racyCheckOk: true
         };
-        const res = await fetch('https://www.youtube.com/youtubei/v1/player?key=' + key + '&prettyPrint=false', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
+        const res = await fetchWithTimeout(
+          'https://www.youtube.com/youtubei/v1/player?key=' + key + '&prettyPrint=false',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          },
+          10000
+        );
         if (!res.ok) {
           errors.push(client.clientName + ' HTTP ' + res.status);
           continue;
@@ -317,7 +340,7 @@ async function timedtextList(videoId) {
   if (!videoId) return { tracks: [], errors: ['缺少 videoId'] };
   const url = 'https://www.youtube.com/api/timedtext?type=list&v=' + encodeURIComponent(videoId);
   try {
-    const res = await fetch(url, { credentials: 'include' });
+    const res = await fetchWithTimeout(url, { credentials: 'include' }, 10000);
     const text = await res.text();
     const tracks = [];
     const re = /<track\s([^>]*)\/?>/g;
