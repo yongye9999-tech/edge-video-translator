@@ -117,6 +117,12 @@ async function handleChat(req, res) {
   res.end(JSON.stringify(payload));
 }
 
+// 直播场景的播放器控件：CC 按钮处于「无法显示字幕」状态
+const LIVE_MARKUP = [
+  '<div class="ytp-live-badge">LIVE</div>',
+  '<button class="ytp-subtitles-button ytp-button" aria-label="无法显示字幕 键盘快捷键 c" aria-pressed="false"><span class="ytp-subtitles-button-icon">CC</span></button>'
+].join('\n');
+
 const CAPTIONS_BLOCK = [
   "captions: {",
   "  playerCaptionsTracklistRenderer: {",
@@ -136,13 +142,24 @@ function serveStatic(req, res) {
     const scenario = url.searchParams.get('scenario') || 'page';
     // scenario=innertube 时，页面里不带字幕轨，模拟「只有 innertube 接口能拿到」
     const block = scenario === 'innertube' ? '' : CAPTIONS_BLOCK.replace(/__VID__/g, videoId);
-    const html = raw.replace('/*__CAPTIONS__*/', block);
+    let html = raw.replace('/*__CAPTIONS__*/', block);
+    html = html.replace('/*__SCENARIO__*/', scenario);
+    // scenario=live 时模拟「正在直播且这个直播没有字幕」：
+    // 播放器显示「无法显示字幕」，也不会发出任何字幕请求
+    html = html.replace('class="html5-video-player"', 'class="html5-video-player ytp-live"');
+    html = html.replace('<!--__LIVE__-->', scenario === 'live' ? LIVE_MARKUP : '');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
     return;
   }
   if (url.pathname === '/api/timedtext' && url.searchParams.get('type') === 'list') {
     counters.timedtext += 1;
+    // LIVEVID 模拟「这个直播根本没有字幕轨」
+    if ((url.searchParams.get('v') || '') === 'LIVEVID') {
+      res.writeHead(200, { 'Content-Type': 'text/xml' });
+      res.end('<?xml version="1.0" encoding="utf-8" ?><transcript></transcript>');
+      return;
+    }
     const xml =
       '<?xml version="1.0" encoding="utf-8" ?><transcript>' +
       '<track id="0" name="" lang_code="en" lang_original="English" lang_translated="English (auto-generated)" is_default="true" is_automatic="true"/>' +
@@ -225,7 +242,8 @@ export function startServer(port = 8443) {
             const videoId = body.videoId || 'TESTVID';
             const payload = {
               videoDetails: { videoId: videoId, title: 'Mock Lecture (innertube)' },
-              captions: {
+              // LIVEVID 模拟「这个直播根本没有字幕轨」：innertube 也拿不到
+              captions: videoId === 'LIVEVID' ? undefined : {
                 playerCaptionsTracklistRenderer: {
                   captionTracks: [
                     {
