@@ -31,7 +31,7 @@ function mapTrack(t) {
 // 一次性扫描页面上所有可能存放字幕轨的位置，合并去重。
 const PROBES = {
   playerResponse: function () {
-    var out = { videoId: null, title: null, lengthSeconds: null, captionTracks: [], sources: [], errors: [] };
+    var out = { videoId: null, title: null, lengthSeconds: null, isLive: false, captionTracks: [], sources: [], errors: [] };
 
     function collect(label, data) {
       if (!data) {
@@ -48,6 +48,10 @@ const PROBES = {
       var vid = (data.videoDetails && data.videoDetails.videoId) || null;
       out.sources.push({ label: label, videoId: vid, trackCount: tracks.length });
       if (!out.videoId && vid) out.videoId = vid;
+      // 直播判定只能看 videoDetails.isLive：
+      // 直播回放（归档直播）的页面上同样会留着「直播」徽标，
+      // 只看徽标会把回放误判成真直播，走错取轨分支。
+      if (data.videoDetails && data.videoDetails.isLive === true) out.isLive = true;
       if (!out.title && data.videoDetails && data.videoDetails.title) out.title = data.videoDetails.title;
       if (!out.lengthSeconds && data.videoDetails && data.videoDetails.lengthSeconds) {
         out.lengthSeconds = data.videoDetails.lengthSeconds;
@@ -158,6 +162,7 @@ const PROBES = {
           var list = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer;
           out.hasTrackList = !!list;
           out.trackCount = list && list.captionTracks ? list.captionTracks.length : 0;
+          out.isLive = !!(pr && pr.videoDetails && pr.videoDetails.isLive === true);
         } catch (e3) {
           // ignore
         }
