@@ -42,18 +42,30 @@
     // 实测 YouTube 冷启动时，同一条带 pot 的地址可能先返回 200 + 空 body
     // （自动字幕还没就绪 / pot 尚未生效），稍后重试同一地址即可拿到完整内容，
     // 所以这里对空体做退避重试；仍不行再让播放器重新签一条新地址。
-    loadFromPlayer: async function () {
+    // 最近一次取轨的统计信息，供上层判断「是不是根本没拿到播放器的字幕请求」
+    stats: null,
+
+    loadFromPlayer: async function (opts) {
+      opts = opts || {};
       // 直播的字幕是滚动生成的，请求会晚十几秒才出现，预算放宽一些
       var live = VT.player.isLive();
-      var deadline = Date.now() + (live ? 90000 : 25000);
+      var deadline = Date.now() + (opts.deadlineMs || (live ? 90000 : 25000));
       var refreshed = false;
       var dead = {};
       var round = 0;
+      var sawUrl = false;
+      var noUrlSince = Date.now();
+      var stats = { sawUrl: false, rounds: 0, bailedNoUrl: false, live: live };
 
       while (Date.now() < deadline) {
         round += 1;
         var info = await VT.util.send({ type: 'vt:caption:player-urls', mode: 'collect' });
         var urls = sortPlayerUrls((info && info.urls) || []);
+        if (urls.length) {
+          sawUrl = true;
+          stats.sawUrl = true;
+          noUrlSince = Date.now();
+        }
         // 最新的地址优先（pot 越新越可能已生效）；其余地址只在前两轮补充尝试
         var candidates = [];
         if (urls.length) candidates.push(urls[urls.length - 1]);
@@ -83,7 +95,16 @@
         } else {
           await sleep(2500);
         }
+        // 早退：一直连一条播放器的字幕请求都没看到，说明这条路根本没数据。
+        // 直播页典型场景是 CC 没打开（YouTube 的字幕按钮只认真人点击，脚本点不动），
+        // 再等下去只是白等，直接返回让上层提示用户去开 CC。
+        if (opts.bailIfNoUrl && !sawUrl && Date.now() - noUrlSince > (opts.noUrlGraceMs || 25000)) {
+          stats.bailedNoUrl = true;
+          break;
+        }
       }
+      stats.rounds = round;
+      VT.captions.stats = stats;
       return [];
     },
 
@@ -106,6 +127,12 @@
       try {
         var probe = await VT.util.send({ type: 'vt:probe', probe: 'playerResponse' });
         diag.sources = (probe && probe.sources) || [];
+        // 字幕按钮状态：直播要靠它判断「这个直播有没有字幕 / CC 开没开」
+        try {
+          diag.cc = await VT.util.send({ type: 'vt:probe', probe: 'ccState' });
+        } catch (ccErr) {
+          diag.cc = null;
+        }
         if (probe && probe.errors && probe.errors.length) diag.probeError = probe.errors.join('；');
         var owner = (probe && probe.videoId) || null;
         ((probe && probe.captionTracks) || []).forEach(function (t) {
@@ -147,8 +174,9 @@
 
     load: async function (track, videoId) {
       // 第 1 优先：播放器实际使用的带 pot 地址（真实站点唯一可行路径）
+      // bailIfNoUrl：一直拿不到播放器的字幕请求就别死等（直播页尤其明显）
       try {
-        var viaPlayer = await VT.captions.loadFromPlayer();
+        var viaPlayer = await VT.captions.loadFromPlayer({ bailIfNoUrl: true, noUrlGraceMs: 20000 });
         if (viaPlayer.length) return viaPlayer;
       } catch (err) {
         // 继续走后备路径
