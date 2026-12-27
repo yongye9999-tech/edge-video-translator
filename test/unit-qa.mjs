@@ -81,6 +81,62 @@ function issues(orig, trans, extra) {
   check('术语表正确使用时不再报', !found.some((f) => f.type === 'glossary'), found.map((f) => f.detail).join(' | ') || '无问题');
 }
 
+/* 5b. 真实站点误报回归（v1.0.13）：这两条在实机上被误标成「待确认」 */
+{
+  const found = issues(
+    'That pullback is enough to take the fast average below the slow one.',
+    '这次回调足以让快线跌到慢线下方。'
+  );
+  check(
+    '英文→中文压缩比高的句子不再误报长度异常',
+    found.length === 0,
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+{
+  const found = issues('MACD is \u22120.94.', 'MACD \u662f \u22120.94\u3002');
+  check(
+    '含专业缩写的短句不再误报「疑似未翻译」',
+    found.length === 0,
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+{
+  // 原文用 Unicode 减号、译文用 ASCII 减号，归一化后应视为同一个数字
+  const found = issues('The index fell to \u22125.', '指数跌到了 -5。');
+  check(
+    'Unicode 减号与 ASCII 减号视为同一个数字',
+    !found.some((f) => f.type === 'number'),
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+
+/* 5c. 真正该报的仍然要报 */
+{
+  // 译文基本是原文照抄，只夹了一个汉字
+  const found = issues(
+    'This is a long English sentence that was never translated at all.',
+    '译 This is a long English sentence that was never translated at all.'
+  );
+  check(
+    '只夹一个汉字的整段照抄仍会被判为未翻译',
+    found.some((f) => f.type === 'untranslated'),
+    found.map((f) => f.detail).join(' | ')
+  );
+}
+{
+  // 译文被截断得很短，仍然要报长度异常
+  const found = issues(
+    'The transformer architecture replaced recurrence in most modern systems.',
+    '这种结构'
+  );
+  check(
+    '译文被截断仍然会被判为长度异常',
+    found.some((f) => f.type === 'length'),
+    found.map((f) => f.detail).join(' | ')
+  );
+}
+
 /* 6. 抽取结果：数字与单位分开 */
 {
   const r = extractNumbers('it takes 10 minutes and 2 hours');
