@@ -155,6 +155,17 @@ function serveStatic(req, res) {
       res.end('');
       return;
     }
+    // 模拟真实 YouTube 的冷启动行为：自动字幕/pot 尚未就绪时，
+    // 同一条带 pot 的地址会先返回 200 + 空 body，稍后重试才有内容。
+    if ((url.searchParams.get('v') || '') === 'LATEVID') {
+      counters.lateTotal = (counters.lateTotal || 0) + 1;
+      if (counters.lateTotal <= 2) {
+        counters.lateEmpty = (counters.lateEmpty || 0) + 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('');
+        return;
+      }
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(json3());
     return;
