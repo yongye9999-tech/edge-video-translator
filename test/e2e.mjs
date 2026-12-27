@@ -251,6 +251,23 @@ check(
 );
 await page3.close();
 
+// 13. 切换视频时，上一个视频的任务应停止（不再继续消耗额度）
+const page4 = await context.newPage();
+const slowCount = () =>
+  chatRequests.filter((r) => JSON.stringify(r.user).indexOf('[SLOWVID]') !== -1).length;
+await page4.goto('https://www.youtube.com/watch?v=SLOWVID', { waitUntil: 'domcontentloaded' });
+await page4.waitForTimeout(2500);
+await page4.goto('https://www.youtube.com/watch?v=TESTVID', { waitUntil: 'domcontentloaded' });
+const slowAtSwitch = slowCount();
+await page4.waitForTimeout(9000);
+const slowLater = slowCount();
+check(
+  '切换视频后，上一个视频的翻译任务会停止',
+  slowLater - slowAtSwitch <= 2,
+  '切换后旧视频新增请求 ' + (slowLater - slowAtSwitch) + ' 条（共 ' + slowLater + ' 条）'
+);
+await page4.close();
+
 await page.screenshot({ path: path.join(SHOTS, 'youtube-bilingual.png') });
 await page.evaluate(() => document.dispatchEvent(new CustomEvent('vt:cmd', { detail: { cmd: 'mode:translated' } })));
 await page.waitForTimeout(400);
