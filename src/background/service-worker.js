@@ -232,15 +232,36 @@ async function mainWorldCollectCaptionUrls(tabId, mode) {
   const func = function (m) {
     function collect() {
       var out = [];
+      // 主来源：net-hook.js 在 document_start 挂上的监听（不会因为
+      // 资源计时缓冲区被挤掉而丢失）
+      try {
+        var hooked = window.__VT_CAPTION_URLS__;
+        if (hooked && hooked.length) {
+          for (var h = 0; h < hooked.length; h++) {
+            if (hooked[h] && hooked[h].indexOf('/api/timedtext') !== -1) out.push(hooked[h]);
+          }
+        }
+      } catch (err) {
+        // ignore
+      }
+      // 兜底：资源计时记录（钩子没装上的旧页面也能用）
       try {
         performance.getEntriesByType('resource').forEach(function (e) {
           var u = e.name;
           if (u.indexOf('/api/timedtext') !== -1 && u.indexOf('pot=') !== -1) out.push(u);
         });
-      } catch (err) {
+      } catch (err2) {
         // ignore
       }
-      return out;
+      var seen = {};
+      var res = [];
+      for (var i = 0; i < out.length; i++) {
+        if (out[i] && !seen[out[i]]) {
+          seen[out[i]] = true;
+          res.push(out[i]);
+        }
+      }
+      return res;
     }
     var result = { urls: collect(), triggered: false, ccState: null };
     try {
