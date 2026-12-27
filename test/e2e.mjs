@@ -304,6 +304,26 @@ check(
 );
 await page5.close();
 
+// 15. 页面上混进了别的视频（广告）的字幕请求时，不能抓错
+const page6 = await context.newPage();
+await page6.goto('https://www.youtube.com/watch?v=ADVVID&scenario=advideo', { waitUntil: 'domcontentloaded' });
+let adOk = false;
+let adSample = '';
+try {
+  await page6.waitForFunction(
+    () => (document.querySelector('#vt-overlay .vt-badge')?.textContent || '').includes('已就绪'),
+    { timeout: 40000 }
+  );
+  adOk = true;
+  adSample = await page6.evaluate(() => document.querySelector('#vt-overlay .vt-trans')?.textContent || '');
+} catch (_) {}
+check(
+  '页面上有广告字幕请求时不会抓错视频的字幕',
+  adOk && adSample.indexOf('[AD]') === -1,
+  adSample.slice(0, 50) || '(未就绪)'
+);
+await page6.close();
+
 await page.screenshot({ path: path.join(SHOTS, 'youtube-bilingual.png') });
 await page.evaluate(() => document.dispatchEvent(new CustomEvent('vt:cmd', { detail: { cmd: 'mode:translated' } })));
 await page.waitForTimeout(400);
