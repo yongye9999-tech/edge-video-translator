@@ -29,6 +29,15 @@
       fetch('https://www.youtube.com/api/timedtext?v=' + vid + '&signature=SIGTEST&pot=POTTEST&fmt=json3', { credentials: 'include' })
         .catch(function () {});
     })();
+    // 模拟真实 YouTube：一次导航里 yt-navigate-finish 与 yt-page-data-updated 会连着触发，
+    // 扩展必须自己去重，否则同一个视频会被翻译两遍（API 费用翻倍）。
+    [300, 900, 1600].forEach(function (delay) {
+      setTimeout(function () {
+        window.dispatchEvent(new Event('yt-navigate-finish'));
+        window.dispatchEvent(new Event('yt-page-data-updated'));
+      }, delay);
+    });
+
     window.ytInitialPlayerResponse = {
       videoDetails: {
         videoId: 'TESTVID',
