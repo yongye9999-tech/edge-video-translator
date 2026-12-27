@@ -69,6 +69,7 @@ export async function clearAll() {
 }
 
 export function cacheKey(videoId, targetLang, model) {
-  // v2：字幕分段规则变更（滚动断句合并）后，旧缓存的分段 id 与新规则不一致，直接隔离
-  return [videoId, targetLang, model, 'v2'].join('|');
+  // v3：分段规则再次变更（持续合并到成句 + 按句末标点二次拆分），
+  // 旧缓存的分段 id 与新规则对不上，直接隔离，避免恢复出半截译文。
+  return [videoId, targetLang, model, 'v3'].join('|');
 }
