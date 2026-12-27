@@ -144,7 +144,35 @@ export function normalizeSegments(raw) {
     merged.push(seg);
   }
 
-  return merged.map((s, i) => ({ id: 's' + (i + 1), start: s.start, end: s.end, text: s.text }));
+  // 自动字幕常把一句话切成多个半句（滚动字幕），直接翻译会得到半截译文。
+  // 这里把相邻片段合并到「句末标点」或「足够长度」为止，保证译文是完整句。
+  const MIN_MERGE_LEN = 40;
+  const MAX_MERGE_LEN = 140;
+  const ENDS_SENTENCE = /[.!?;:。！？；…]["')\]]*\s*$/;
+  const stitched = [];
+  let buf = null;
+  for (const seg of merged) {
+    if (!buf) {
+      buf = { start: seg.start, end: seg.end, text: seg.text };
+      continue;
+    }
+    const contiguous = seg.start - buf.end < 0.8;
+    const nextEnds = ENDS_SENTENCE.test(seg.text);
+    const incomplete =
+      !ENDS_SENTENCE.test(buf.text) &&
+      (buf.text.length < MIN_MERGE_LEN || nextEnds) &&
+      buf.text.length < MAX_MERGE_LEN;
+    if (contiguous && incomplete) {
+      buf.text = (buf.text + ' ' + seg.text).trim();
+      buf.end = seg.end;
+    } else {
+      stitched.push(buf);
+      buf = { start: seg.start, end: seg.end, text: seg.text };
+    }
+  }
+  if (buf) stitched.push(buf);
+
+  return stitched.map((s, i) => ({ id: 's' + (i + 1), start: s.start, end: s.end, text: s.text }));
 }
 
 export function withJson3(url) {
