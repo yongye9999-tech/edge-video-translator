@@ -130,6 +130,19 @@ check('第二批请求带上了前文上下文与译文', hasContext);
 check('翻译请求携带术语表', hasGlossary);
 check('数字不一致触发自动修复流程', repairCalled);
 
+// 同一个视频不能被翻译两遍（真实站点上 yt-navigate-finish 与 yt-page-data-updated 会连着触发）
+const mainSegmentIds = [];
+for (const r of chatRequests) {
+  if (r.system.includes('字幕修正助手') || r.system.includes('字幕校对员')) continue;
+  for (const seg of r.user.segments || []) mainSegmentIds.push(seg.id);
+}
+const duplicatedIds = mainSegmentIds.filter((id, i) => mainSegmentIds.indexOf(id) !== i);
+check(
+  '同一个视频不会被重复翻译（避免 API 费用翻倍）',
+  duplicatedIds.length === 0,
+  duplicatedIds.length ? '重复段 id: ' + [...new Set(duplicatedIds)].join(',') : '翻译请求 ' + mainSegmentIds.length + ' 段，无重复'
+);
+
 // 5. 渲染：跳到第 3 句（6-9s）检查双语字幕
 await page.evaluate(() => {
   const v = document.querySelector('#movie_player video');
