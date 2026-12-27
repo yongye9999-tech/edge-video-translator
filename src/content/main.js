@@ -53,6 +53,9 @@
 
   function noCaptionMessage(info) {
     var diag = (info && info.diag) || {};
+    if (VT.player.isLive()) {
+      return '直播字幕需要先在播放器里手动打开 CC（点右下角的字幕按钮），字幕出现后再点右上角徽标重试。';
+    }
     if (diag.probeError) {
       return '读取页面字幕数据失败（' + diag.probeError + '）。点右上角徽标可重试，或用「语音识别兜底」。';
     }
