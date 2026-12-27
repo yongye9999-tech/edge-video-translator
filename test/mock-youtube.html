@@ -32,6 +32,13 @@
       if (window.__VT_SCENARIO__ !== 'live') {
         fetch('https://www.youtube.com/api/timedtext?v=' + vid + '&signature=SIGTEST&pot=POTTEST&fmt=json3', { credentials: 'include' })
           .catch(function () {});
+        if (window.__VT_SCENARIO__ === 'advideo') {
+          // 模拟广告视频的字幕请求：v 与当前视频不同，但同样带 pot。
+          // 紧跟着真实请求同步发出——这是最坏情况：
+          // 扩展收集地址时两个 URL 都在，不做 videoId 过滤就会抓错广告那一条。
+          fetch('https://www.youtube.com/api/timedtext?v=ADVIDEO&signature=SIGTEST&pot=POTTEST&fmt=json3', { credentials: 'include' })
+            .catch(function () {});
+        }
       }
     })();
     // 模拟真实 YouTube：一次导航里 yt-navigate-finish 与 yt-page-data-updated 会连着触发，
