@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "智译视频 · 高精度视频字幕翻译",
   "short_name": "智译视频",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "为 YouTube 知识视频提供高精度字幕翻译：官方字幕轨 + 上下文感知大模型翻译，支持术语表、数字校验、双语/纯译文/卡拉OK显示、字幕导出。",
   "minimum_chrome_version": "116",
   "icons": {
