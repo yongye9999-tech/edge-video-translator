@@ -148,7 +148,9 @@ function serveStatic(req, res) {
     html = html.replace('/*__SCENARIO__*/', scenario);
     // scenario=live 时模拟「正在直播且这个直播没有字幕」：
     // 播放器显示「无法显示字幕」，也不会发出任何字幕请求
-    html = html.replace('class="html5-video-player"', 'class="html5-video-player ytp-live"');
+    if (scenario === 'live') {
+      html = html.replace('class="html5-video-player"', 'class="html5-video-player ytp-live"');
+    }
     html = html.replace('<!--__LIVE__-->', scenario === 'live' ? LIVE_MARKUP : '');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
