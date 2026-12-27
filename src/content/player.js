@@ -29,9 +29,15 @@
       return !!v && !v.paused && !v.ended;
     },
     isAdShowing: function () {
+      // 注意：.ytp-ad-module / .ytp-ad-preview-container 在没有广告时也常驻 DOM，
+      // 用它们判断会把整段视频误判成广告，导致字幕一直不显示。
+      var container = document.getElementById('movie_player');
+      if (container && container.classList.contains('ad-showing')) return true;
       var v = videoEl();
       if (v && v.classList.contains('ytp-ad-video')) return true;
-      return !!document.querySelector('.ytp-ad-player-overlay, .ytp-ad-module, .ytp-ad-preview-container');
+      var overlay = document.querySelector('.ytp-ad-player-overlay');
+      if (overlay && overlay.getClientRects().length > 0) return true;
+      return false;
     },
     seek: function (t) {
       var v = videoEl();
