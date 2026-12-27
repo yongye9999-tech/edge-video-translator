@@ -52,8 +52,22 @@
     isLive: function () {
       try {
         var mp = document.getElementById('movie_player');
-        if (mp && mp.classList.contains('ytp-live')) return true;
-        if (document.querySelector('.ytp-live-badge, ytd-live-badge-renderer')) return true;
+        if (mp) {
+          // 播放器自己报告的直播状态最准。
+          // 注意：页面上的「直播」徽标在直播回放（归档直播）里也会出现，
+          // 只看徽标会把回放误判成真直播。
+          try {
+            if (typeof mp.getPlayerResponse === 'function') {
+              var pr = mp.getPlayerResponse();
+              if (typeof pr === 'string') pr = JSON.parse(pr);
+              if (pr && pr.videoDetails && pr.videoDetails.isLive === true) return true;
+              if (pr && pr.videoDetails && pr.videoDetails.isLive === false) return false;
+            }
+          } catch (e) {
+            // ignore
+          }
+          if (mp.classList.contains('ytp-live')) return true;
+        }
         var badge = document.querySelector('#vt-live-badge, .ytp-title-live');
         if (badge) return true;
       } catch (e) {
