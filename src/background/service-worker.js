@@ -137,6 +137,7 @@ const PROBES = {
 const jobs = new Map();
 const chains = new Map();
 const inflight = new Map(); // 正在启动中的任务，避免同一视频被重复启动
+const tabJobs = new Map(); // tabId -> 当前任务，换视频时用来停掉上一个任务
 const statuses = new Map();
 const asrState = new Map();
 
@@ -475,6 +476,12 @@ async function startTranslation(payload, tabId) {
 }
 
 async function startTranslationCore(payload, tabId) {
+  // 切换视频时停掉上一个视频的任务：否则它会继续烧额度，
+  // 而且它的进度还会串到新页面的徽标上。必须在缓存判断之前做。
+  const prevJob = tabJobs.get(tabId);
+  if (prevJob && prevJob.videoId !== payload.videoId) {
+    prevJob.cancelled = true;
+  }
   const settings = await loadSettings();
   const targetLang = payload.targetLang || settings.target.lang;
   const model = settings.provider.translateModel;
@@ -550,6 +557,7 @@ async function startTranslationCore(payload, tabId) {
   const job = {
     compositeKey: compositeKey,
     running: false,
+    cancelled: false,
     videoId: payload.videoId,
     title: payload.title || '',
     sourceLang: payload.sourceLang || 'auto',
@@ -562,6 +570,7 @@ async function startTranslationCore(payload, tabId) {
     tabId: tabId
   };
   jobs.set(job.videoId, job);
+  tabJobs.set(tabId, job);
 
   // 把原始字幕同步给页面（手动导入 / ASR 兜底都依赖这一步）
   await pushToTab(tabId, {
@@ -580,6 +589,7 @@ async function startTranslationCore(payload, tabId) {
     })
     .finally(function () {
       job.running = false;
+      if (tabJobs.get(tabId) === job) tabJobs.delete(tabId);
     });
 
   return ok({ started: true, total: job.segments.length });
