@@ -85,7 +85,7 @@
     },
 
     detect: async function () {
-      var urlId = new URLSearchParams(location.search).get('v');
+      var urlId = VT.player.videoId();
       var tracks = [];
       var diag = { sources: [], probeError: null, innertube: null, list: null };
 
