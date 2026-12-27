@@ -1,6 +1,6 @@
 {
   "name": "edge-video-translator",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "description": "智译视频 · 面向 YouTube 学习视频的高精度字幕翻译扩展（Manifest V3）",
   "license": "MIT",
   "private": true,
