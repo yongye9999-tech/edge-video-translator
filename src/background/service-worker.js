@@ -35,7 +35,9 @@ const PROBES = {
 
     function collect(label, data) {
       if (!data) {
-        out.errors.push(label + ' 不可用');
+        // 只有在所有来源都不可用时才提示，避免「movie_player.getPlayerResponse 不可用」
+        // 这种无碍的提示盖掉真正的原因（该视频本来就没有字幕轨）。
+        if (!out.sources.length) out.errors.push(label + ' 不可用');
         return;
       }
       var tracks =
