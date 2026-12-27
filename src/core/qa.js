@@ -1,19 +1,246 @@
 // 本地质检：数字一致性、未翻译、长度异常、术语表一致性。
 // 纯本地规则，不消耗 API。
+//
+// 注意：数字与单位必须分开处理。
+// 早期版本把「数字 + 单位首字母」当成一个整体去比对，例如把
+// "10 minutes" 抽成 "10m"，再要求译文里出现字面量 "10m"，
+// 于是中文译文「10分钟」被误判为「数字 10m 未出现」，
+// 既污染侧栏的 ⚠ 标记，又会白白触发一次自动修复的模型调用。
 
+// 注意：计数必须用带 g 的版本。
+// 早期版本用 /[A-Za-z]/ 直接 match()，不带 g 时只会匹配到第一处，
+// 导致 latinCount 恒为 1，「译文疑似未翻译」这条规则形同虚设。
 const LATIN = /[A-Za-z]/;
 const CJK = /[\u4e00-\u9fff]/;
+const LATIN_ALL = /[A-Za-z]/g;
+const CJK_ALL = /[\u4e00-\u9fff]/g;
 
-export function extractNumbers(text) {
-  const set = new Set();
-  const re = /(\d+(?:[.,]\d+)*)\s*(%|％|percent|per cent|k|m|b|t|g|kg|mg|µg|ms|ns|s|m|h|hz|khz|mhz|ghz|usd|rmb|cny|eur|jpy|倍|万|亿|元|美元|年|月|天|小时|分钟|秒|度)?/gi;
-  let m;
-  while ((m = re.exec(text || ''))) {
-    const num = m[1].replace(/,/g, '');
-    set.add(num);
-    if (m[2]) set.add(num + m[2].toLowerCase());
+// 英文单位 → 译文里可能出现的几种中文写法（任一命中即视为已译出）
+const UNIT_HINTS = {
+  minutes: ['分钟', '分'],
+  minute: ['分钟', '分'],
+  min: ['分钟', '分'],
+  seconds: ['秒'],
+  second: ['秒'],
+  sec: ['秒'],
+  secs: ['秒'],
+  hours: ['小时', '时'],
+  hour: ['小时', '时'],
+  hr: ['小时', '时'],
+  hrs: ['小时', '时'],
+  h: ['小时', '时'],
+  days: ['天'],
+  day: ['天'],
+  weeks: ['周'],
+  week: ['周'],
+  months: ['个月', '月'],
+  month: ['个月', '月'],
+  years: ['年'],
+  year: ['年'],
+  trillion: ['万亿'],
+  billion: ['十亿'],
+  million: ['百万'],
+  thousand: ['千'],
+  dollars: ['美元', '块'],
+  dollar: ['美元', '块'],
+  usd: ['美元'],
+  rmb: ['人民币', '元'],
+  cny: ['人民币', '元'],
+  kilograms: ['公斤', '千克'],
+  kilogram: ['公斤', '千克'],
+  kg: ['公斤', '千克', 'kg'],
+  grams: ['克'],
+  gram: ['克'],
+  meters: ['米'],
+  meter: ['米'],
+  metres: ['米'],
+  metre: ['米'],
+  m: ['米', 'm'],
+  kilometers: ['公里', '千米'],
+  kilometer: ['公里', '千米'],
+  kilometres: ['公里', '千米'],
+  kilometre: ['公里', '千米'],
+  km: ['公里', '千米', 'km'],
+  centimeters: ['厘米'],
+  centimeter: ['厘米'],
+  centimetres: ['厘米'],
+  centimetre: ['厘米'],
+  cm: ['厘米', 'cm'],
+  millimeters: ['毫米'],
+  millimeter: ['毫米'],
+  millimetres: ['毫米'],
+  millimetre: ['毫米'],
+  mm: ['毫米', 'mm'],
+  inches: ['英寸'],
+  inch: ['英寸'],
+  pounds: ['磅'],
+  pound: ['磅'],
+  lb: ['磅'],
+  degrees: ['度'],
+  degree: ['度'],
+  times: ['倍'],
+  percent: ['百分之', '%'],
+  percentage: ['百分之', '%']
+};
+
+// 单位候选：长的排在前面，避免把普通单词的首字母当成单位
+const UNIT_WORDS = [
+  'per\\s+cent',
+  'percent(?:age)?',
+  'minutes?',
+  'seconds?',
+  'hours?',
+  'days?',
+  'weeks?',
+  'months?',
+  'years?',
+  'trillion',
+  'billion',
+  'million',
+  'thousand',
+  'kilograms?',
+  'kilometres?',
+  'kilometers?',
+  'centimetres?',
+  'centimeters?',
+  'millimetres?',
+  'millimeters?',
+  'grams?',
+  'metres?',
+  'meters?',
+  'inches',
+  'pounds',
+  'degrees?',
+  'times?',
+  'dollars?',
+  'usd',
+  'rmb',
+  'cny',
+  'eur',
+  'jpy',
+  'kg',
+  'mg',
+  'µg',
+  'ns',
+  'ms',
+  'µs',
+  'μs',
+  'hz',
+  'khz',
+  'mhz',
+  'ghz',
+  'km',
+  'cm',
+  'mm',
+  'ml',
+  'gb',
+  'mb',
+  'tb',
+  'kb',
+  'kw',
+  'mw',
+  '[kmbtsgwvdh]',
+  '%',
+  '％',
+  '°[CF]?',
+  '倍',
+  '万',
+  '亿',
+  '元',
+  '美元',
+  '年',
+  '月',
+  '天',
+  '小时',
+  '分钟',
+  '秒',
+  '度'
+].join('|');
+
+const UNIT_RE = new RegExp('^\\s*(' + UNIT_WORDS + ')(?![A-Za-z])', 'i');
+const NUM_RE = /(\d+(?:[.,]\d+)*)/g;
+
+// 中文数字（一百二十三）→ 阿拉伯数字，避免「十分钟」这类写法被误判
+const CN_DIGIT = {
+  〇: 0, 零: 0, 一: 1, 壹: 1, 二: 2, 两: 2, 贰: 2, 三: 3, 叁: 3, 四: 4, 肆: 4,
+  五: 5, 伍: 5, 六: 6, 陆: 6, 七: 7, 柒: 7, 八: 8, 捌: 8, 九: 9, 玖: 9
+};
+const CN_UNIT = { 十: 10, 拾: 10, 百: 100, 佰: 100, 千: 1000, 仟: 1000 };
+const CN_BIG = { 万: 10000, 萬: 10000, 亿: 100000000 };
+const CN_NUM_RE = /[〇零一壹二两贰三叁四肆五伍六陆七柒八捌九玖十拾百佰千仟万萬亿]+/g;
+
+function chineseNumber(text) {
+  let total = 0;
+  let section = 0;
+  let digit = 0;
+  let seen = false;
+  for (const ch of String(text || '')) {
+    if (CN_DIGIT[ch] != null) {
+      digit = CN_DIGIT[ch];
+      seen = true;
+      continue;
+    }
+    if (CN_UNIT[ch]) {
+      section += (digit || 1) * CN_UNIT[ch];
+      digit = 0;
+      seen = true;
+      continue;
+    }
+    if (CN_BIG[ch]) {
+      total += (section + digit) * CN_BIG[ch];
+      section = 0;
+      digit = 0;
+      seen = true;
+      continue;
+    }
+    return null;
   }
-  return set;
+  const value = total + section + digit;
+  return seen && value > 0 ? String(value) : null;
+}
+
+/**
+ * 抽取文本中的数字与「数字 + 单位」。
+ * 返回 { nums: Set<string>, units: Array<{num,unit}> }，数字与单位分开存放。
+ */
+export function extractNumbers(text) {
+  const nums = new Set();
+  const units = [];
+  const src = String(text || '');
+
+  NUM_RE.lastIndex = 0;
+  let m;
+  while ((m = NUM_RE.exec(src))) {
+    const num = m[1].replace(/,/g, '');
+    nums.add(num);
+    const rest = src.slice(m.index + m[0].length);
+    const um = UNIT_RE.exec(rest);
+    if (um) {
+      units.push({ num, unit: um[1].toLowerCase() });
+      NUM_RE.lastIndex = m.index + m[0].length + um[0].length;
+    }
+  }
+
+  CN_NUM_RE.lastIndex = 0;
+  let cm;
+  while ((cm = CN_NUM_RE.exec(src))) {
+    const value = chineseNumber(cm[0]);
+    if (value) nums.add(value);
+  }
+
+  return { nums, units };
+}
+
+/** 单位是否在译文里出现过（原文写法或常见中文写法都算）。 */
+function unitPresent(unit, target, lowerTarget) {
+  if (lowerTarget.indexOf(unit) !== -1) return true;
+  const hints = UNIT_HINTS[unit];
+  if (!hints) return true; // 没有对应译法的单位不做要求
+  for (const hint of hints) {
+    if (target.indexOf(hint) !== -1) return true;
+    if (lowerTarget.indexOf(hint.toLowerCase()) !== -1) return true;
+  }
+  return false;
 }
 
 export function checkSegment({ orig, trans, glossary, targetLang, numbersMustMatch = true }) {
@@ -27,17 +254,25 @@ export function checkSegment({ orig, trans, glossary, targetLang, numbersMustMat
   }
 
   if (numbersMustMatch) {
-    const srcNums = extractNumbers(source);
-    const dstNums = extractNumbers(target);
-    for (const n of srcNums) {
-      if (!dstNums.has(n)) {
+    const src = extractNumbers(source);
+    const dst = extractNumbers(target);
+    const lowerTarget = target.toLowerCase();
+    // 数字必须逐个对上（译文写成中文数字也算对上）
+    for (const n of src.nums) {
+      if (!dst.nums.has(n)) {
         issues.push({ type: 'number', severity: 'high', detail: '数字 ' + n + ' 未出现在译文中' });
+      }
+    }
+    // 单位做宽松校验：原文写法或常见中文写法出现即可
+    for (const u of src.units) {
+      if (!unitPresent(u.unit, target, lowerTarget)) {
+        issues.push({ type: 'unit', severity: 'medium', detail: '单位「' + u.unit + '」可能未翻译' });
       }
     }
   }
 
-  const cjkCount = (target.match(CJK) || []).length;
-  const latinCount = (target.match(LATIN) || []).length;
+  const cjkCount = (target.match(CJK_ALL) || []).length;
+  const latinCount = (target.match(LATIN_ALL) || []).length;
   const wantsChinese = (targetLang || '').startsWith('zh');
   if (wantsChinese && LATIN.test(source) && cjkCount < 2 && latinCount > 3 && target.length > 6) {
     issues.push({ type: 'untranslated', severity: 'high', detail: '译文疑似未翻译' });
