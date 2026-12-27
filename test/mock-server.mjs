@@ -27,7 +27,9 @@ const CAPTIONS = [
 function json3(videoId) {
   // SLOWVID 加个标记并多给几段，用来验证「切换视频后旧任务会被取消」
   const slow = videoId === 'SLOWVID';
-  const prefix = slow ? '[SLOWVID] ' : '';
+  // ADVIDEO 是「广告视频」的字幕，用来验证扩展不会抓错视频的字幕
+  const ad = videoId === 'ADVIDEO';
+  const prefix = slow ? '[SLOWVID] ' : ad ? '[AD] ' : '';
   const rows = slow ? CAPTIONS.concat(CAPTIONS, CAPTIONS, CAPTIONS) : CAPTIONS;
   return JSON.stringify({
     events: rows.map((c, i) => ({
