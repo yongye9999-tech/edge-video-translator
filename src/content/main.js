@@ -116,24 +116,46 @@
     VT.state.videoId = info.videoId;
     VT.state.title = info.title;
 
-    if (!info.tracks.length) {
-      var waited = opts.noWait ? null : await waitForCaptions(info, opts.waitRounds);
-      if (!waited) {
-        setStatus('error', noCaptionMessage(info));
-        return;
-      }
-      info = waited;
-      VT.state.diag = info.diag;
-      VT.state.videoId = info.videoId || VT.state.videoId;
+    var segments = [];
+    var track = info.chosen;
+
+    if (track) {
+      VT.state.sourceLang = track.languageCode;
+      VT.state.sourceKind = track.kind;
+      VT.state.sourceLabel =
+        (track.name || track.languageCode) + (track.kind === 'asr' ? '（自动字幕）' : '（人工字幕）');
+      segments = await VT.captions.load(track, VT.state.videoId);
     }
 
-    var track = info.chosen;
-    VT.state.sourceLang = track.languageCode;
-    VT.state.sourceKind = track.kind;
-    VT.state.sourceLabel =
-      (track.name || track.languageCode) + (track.kind === 'asr' ? '（自动字幕）' : '（人工字幕）');
+    if (!segments.length && !info.tracks.length) {
+      // 直播流、Shorts 这类页面常常拿不到轨列表，
+      // 但播放器已经发过带 PoToken 的字幕请求（直播的滚动 ASR 轨就是如此），
+      // 所以没有轨列表时也要直接复用播放器的请求试一次。
+      segments = await VT.captions.loadFromPlayer();
+      if (segments.length) {
+        VT.state.sourceLang = 'auto';
+        VT.state.sourceKind = 'caption';
+        VT.state.sourceLabel = '播放器字幕轨';
+      }
+    }
 
-    var segments = await VT.captions.load(track, VT.state.videoId);
+    if (!segments.length && !info.tracks.length) {
+      var waited = opts.noWait ? null : await waitForCaptions(info, opts.waitRounds);
+      if (waited) {
+        info = waited;
+        VT.state.diag = info.diag;
+        VT.state.videoId = info.videoId || VT.state.videoId;
+        track = info.chosen;
+        if (track) {
+          VT.state.sourceLang = track.languageCode;
+          VT.state.sourceKind = track.kind;
+          VT.state.sourceLabel =
+            (track.name || track.languageCode) + (track.kind === 'asr' ? '（自动字幕）' : '（人工字幕）');
+        }
+        segments = await VT.captions.load(track, VT.state.videoId);
+      }
+    }
+
     if (!segments.length) {
       // 冷启动时 YouTube 可能先返回空体，自动再试一次
       if (!opts.retried) {
