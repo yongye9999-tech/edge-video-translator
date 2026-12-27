@@ -136,6 +136,7 @@ const PROBES = {
 
 const jobs = new Map();
 const chains = new Map();
+const inflight = new Map(); // 正在启动中的任务，避免同一视频被重复启动
 const statuses = new Map();
 const asrState = new Map();
 
@@ -458,6 +459,22 @@ async function runJob(job, tabId) {
 }
 
 async function startTranslation(payload, tabId) {
+  // 第一道闸：在 await 之前同步挡住重复启动。
+  // 页面里 yt-navigate-finish 与 yt-page-data-updated 连着触发时，
+  // 两次启动请求几乎同时到达，不挡住就会把整个视频翻译两遍、费用翻倍。
+  const inflightKey = [payload.videoId, payload.targetLang || ''].join('|');
+  if (!payload.force && inflight.has(inflightKey)) {
+    return ok({ running: true, deduped: true, total: inflight.get(inflightKey) });
+  }
+  inflight.set(inflightKey, (payload.segments || []).length);
+  try {
+    return await startTranslationCore(payload, tabId);
+  } finally {
+    inflight.delete(inflightKey);
+  }
+}
+
+async function startTranslationCore(payload, tabId) {
   const settings = await loadSettings();
   const targetLang = payload.targetLang || settings.target.lang;
   const model = settings.provider.translateModel;
@@ -488,7 +505,51 @@ async function startTranslation(payload, tabId) {
     }
   }
 
+  // 同一个视频重复触发时不要再跑一遍，否则 API 费用直接翻倍。
+  // 页面里 yt-navigate-finish 与 yt-page-data-updated 会连着触发，
+  // 内容脚本侧已做去重，这里是第二道保险（按 视频+目标语言+模型 区分）。
+  const compositeKey = [payload.videoId, targetLang, model].join('|');
+  const existing = jobs.get(payload.videoId);
+  if (existing && !payload.force && existing.compositeKey === compositeKey) {
+    if (existing.running) {
+      return ok({ running: true, deduped: true, total: existing.segments.length });
+    }
+    if (existing.translations && existing.translations.size) {
+      // 已经翻过一遍了：把译文推回页面即可，不再调用模型
+      const items = existing.segments
+        .map(function (s) {
+          return { id: s.id, text: existing.translations.get(s.id) || '', start: s.start, end: s.end };
+        })
+        .filter(function (s) {
+          return !!s.text;
+        });
+      await pushToTab(tabId, { type: 'vt:segments-original', videoId: existing.videoId, items: existing.segments });
+      await pushToTab(tabId, {
+        type: 'vt:segments',
+        videoId: existing.videoId,
+        items: items,
+        done: items.length,
+        total: existing.segments.length
+      });
+      setStatus(tabId, {
+        status: 'done',
+        done: items.length,
+        total: existing.segments.length,
+        videoId: existing.videoId
+      });
+      await pushToTab(tabId, {
+        type: 'vt:done',
+        videoId: existing.videoId,
+        done: items.length,
+        total: existing.segments.length
+      });
+      return ok({ deduped: true, total: items.length });
+    }
+  }
+
   const job = {
+    compositeKey: compositeKey,
+    running: false,
     videoId: payload.videoId,
     title: payload.title || '',
     sourceLang: payload.sourceLang || 'auto',
@@ -509,12 +570,17 @@ async function startTranslation(payload, tabId) {
     items: job.segments
   });
 
+  job.running = true;
   serialize(job.videoId, function () {
     return runJob(job, tabId);
-  }).catch(function (err) {
-    setStatus(tabId, { status: 'error', error: err.message });
-    pushToTab(tabId, { type: 'vt:error', videoId: job.videoId, message: err.message });
-  });
+  })
+    .catch(function (err) {
+      setStatus(tabId, { status: 'error', error: err.message });
+      pushToTab(tabId, { type: 'vt:error', videoId: job.videoId, message: err.message });
+    })
+    .finally(function () {
+      job.running = false;
+    });
 
   return ok({ started: true, total: job.segments.length });
 }
