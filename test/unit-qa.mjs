@@ -137,6 +137,88 @@ function issues(orig, trans, extra) {
   );
 }
 
+/* 5d. v1.0.14：实机出现的三个误报 */
+{
+  const found = issues(
+    'watch 50,000 people trade over ten years',
+    '观察5万人在十年间交易'
+  );
+  check(
+    '原文 50,000 与译文「5万」认成同一个数字',
+    !found.some((f) => f.type === 'number'),
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+{
+  // ASR 把「10-12」写成「1012」，译文写成「10 到 12」
+  const found = issues(
+    'I could devour 1012 hours every single day',
+    '我每天可以花 10 到 12 个小时'
+  );
+  check(
+    'ASR 的「1012」与译文的「10 到 12」认成同一个数',
+    !found.some((f) => f.type === 'number'),
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+{
+  const found = issues(
+    'the average bet is 7 pounds a point',
+    '平均下注是每点7英镑'
+  );
+  check(
+    'pounds 译成「英镑」不再报单位缺失',
+    !found.some((f) => f.type === 'unit'),
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+{
+  // 整行唱词/音符，本来就没得译
+  const found = issues(
+    '\u266a \u266a \u266a AAAAY \u266a \u266a FONSI, \u266a \u266a D.Y. \u266a \u266a OHH OH NO OH NOOOO \u266a \u266a EYY EYY EH \u266a',
+    '\u266a \u266a \u266a AAAAY \u266a \u266a FONSI，\u266a \u266a D.Y. \u266a \u266a OHH OH NO OH NOOOO \u266a \u266a EYY EYY EH \u266a'
+  );
+  check(
+    '纯唱词行不再报「疑似未翻译」',
+    !found.some((f) => f.type === 'untranslated'),
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+
+/* 5e. v1.0.14：MIT 公开课上出现的误报 */
+{
+  const found = issues('So 2 times 3y is 6y, leaving 5y.', '2 乘以 3y 是 6y，剩下 5y。');
+  check(
+    'times 作乘号译成「乘以」不再报单位缺失',
+    !found.some((f) => f.type === 'unit'),
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+{
+  const found = issues('x1, x2, x3, x4.', 'x1、x2、x3、x4。');
+  check(
+    '纯符号行（x1、x2）不再报「疑似未翻译」',
+    !found.some((f) => f.type === 'untranslated'),
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+{
+  const found = issues('GILBERT STRANG: 2, thank you.', 'GILBERT STRANG：2，谢谢。');
+  check(
+    '说话人姓名 + 短句不再报长度异常',
+    !found.some((f) => f.type === 'length'),
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+{
+  const found = issues('An 86% win rate with MACD?', 'MACD 胜率 86%？');
+  check(
+    '短句 + 百分号不再报长度异常',
+    found.length === 0,
+    found.map((f) => f.detail).join(' | ') || '无问题'
+  );
+}
+
 /* 6. 抽取结果：数字与单位分开 */
 {
   const r = extractNumbers('it takes 10 minutes and 2 hours');
