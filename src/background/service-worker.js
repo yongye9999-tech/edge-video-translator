@@ -4,6 +4,7 @@ import { loadSettings, saveSettings, publicSettings } from '../core/settings.js'
 import { chat, listModels, testConnection } from '../core/llm.js';
 import { transcribeBytes } from '../core/asr.js';
 import { fetchCaptionBody, parseCaptionPayload, normalizeSegments, withJson3 } from '../core/captions.js';
+import { checkSegment } from '../core/qa.js';
 import { translateJob, translateOne } from '../core/translator.js';
 import * as cache from '../core/cache.js';
 import { toSrt, toVtt, toPlainText, toMarkdown, parseSubtitleFile } from '../core/srt.js';
@@ -610,8 +611,25 @@ async function startTranslationCore(payload, tabId) {
         total: hit.segments.length,
         cached: true
       });
+      // 命中缓存时也重算一次本地质检标记，
+      // 否则「待确认」数会因走缓存而变成 0，和实时翻译对不上。
+      const cachedIssues = [];
+      const cachedGlossary =
+        settings.translation && settings.translation.glossaryEnabled ? settings.glossary || [] : [];
+      for (const item of hit.segments) {
+        const found = checkSegment({
+          orig: item.original || '',
+          trans: item.translated || '',
+          glossary: cachedGlossary,
+          targetLang: targetLang,
+          numbersMustMatch:
+            settings.translation ? settings.translation.numbersMustMatch !== false : true
+        });
+        if (found.length) cachedIssues.push({ id: item.id, list: found });
+      }
+      await pushToTab(tabId, { type: 'vt:issues', videoId: payload.videoId, issues: cachedIssues });
       await pushToTab(tabId, { type: 'vt:done', videoId: payload.videoId, done: hit.segments.length, total: hit.segments.length, cached: true });
-      return ok({ cached: true, total: hit.segments.length });
+      return ok({ cached: true, total: hit.segments.length, issues: cachedIssues.length });
     }
   }
 
